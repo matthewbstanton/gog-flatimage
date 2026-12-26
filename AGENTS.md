@@ -86,6 +86,7 @@ Files are placed in the image by writing directly into the overlay's upper dir o
 - **In-game video uses FFmpeg (winedmo),** which hard-links `libva` and `libvdpau`. If those are missing, every video fails with `0xd000007a` and Unity games go black. Arch has no `lib32-libvdpau`, so 32-bit games get no video.
 - **After changing `runtime.PACKAGES`,** scan Proton's `.so` files with `ldd` inside the runtime for `not found`.
 - **Without `SteamGameId`, `PROTON_LOG` doesn't create a file;** output goes to the terminal.
+- **Controllers need `libSDL2` (`sdl2-compat`) in the runtime.** winebus's udev backend defers gamepads to its SDL backend, which `dlopen`s the host-side `libSDL2-2.0.so.0` (Steam's runtime normally supplies it). Without it every pad is silently dropped. Check with `WINEDEBUG=+hid ./Game.flatimage --proton cmd /c "ping -n 6 127.0.0.1"`: look for `exposing mapped ... as Xbox 360`.
 
 **Steam:**
 - **Library discovery:** `libraryfolders.vdf` in each Steam root lists the libraries; `appmanifest_*.acf` with StateFlags bit 4 means installed.

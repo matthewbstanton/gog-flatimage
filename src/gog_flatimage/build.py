@@ -49,6 +49,7 @@ class BuildOptions:
     platform: str | None = None  # Steam games: "windows" / "linux" (default: the installed build)
     launch_script: bool = False  # also write a plain <Game>.sh next to the image
     batocera: bool = False  # also write dist/batocera/<Game>.sh + .sh.keys for Batocera's Ports
+    sdl_input: bool = True  # Proton reads controllers through SDL instead of hidraw (PROTON_PREFER_SDL)
     exe: str | None = None
     args: list[str] | None = None
     name: str | None = None
@@ -64,8 +65,8 @@ def selected_dlcs(src: GameSource | SteamSource, opts: BuildOptions) -> list:
     return [d for d in src.dlcs if d.exe.name not in opts.exclude_dlc]
 
 
-def container_env(umu_id: str, store: str = "gog") -> dict[str, str]:
-    return {
+def container_env(umu_id: str, store: str = "gog", sdl_input: bool = True) -> dict[str, str]:
+    env = {
         # Stable, writable home inside the image (shader caches, fontconfig, ...).
         "HOME": f"{GOG_ROOT}/home",
         "STEAM_COMPAT_DATA_PATH": COMPAT,
@@ -77,6 +78,10 @@ def container_env(umu_id: str, store: str = "gog") -> dict[str, str]:
         # Never write .desktop files / file associations to the host.
         "WINEDLLOVERRIDES": "winemenubuilder.exe=d",
     }
+    if sdl_input:
+        # Some games (e.g. Rewired ones) ignore pads that Wine exposes through hidraw.
+        env["PROTON_PREFER_SDL"] = "1"
+    return env
 
 
 def _host(img: FlatImage, container_path: str) -> Path:
@@ -94,7 +99,7 @@ def _write_host(img: FlatImage, container_path: str, data: bytes, mode: int = 0o
 
 def _prepare(img: FlatImage, opts: BuildOptions, umu_id: str, store: str) -> None:
     img.set_perms(opts.perms)
-    img.set_env(container_env(umu_id, store))
+    img.set_env(container_env(umu_id, store, opts.sdl_input))
     img.clear_binds()
     # First container run creates the overlay; then drop the launcher in from the host.
     img.exec("mkdir", "-p", f"{GOG_ROOT}/home", COMPAT)
@@ -212,7 +217,7 @@ def package(img: FlatImage, src: GameSource | SteamSource, opts: BuildOptions, p
 
     clean_overlay(img)
     img.clear_binds()
-    img.set_env(container_env(umu_id, store))
+    img.set_env(container_env(umu_id, store, opts.sdl_input))
     img.set_perms(opts.perms)
     img.set_boot(LAUNCHER)
     img.commit(opts.compression_level)

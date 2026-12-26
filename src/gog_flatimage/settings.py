@@ -33,6 +33,7 @@ class GameSettings:
     platform: str | None = None           # Steam games: "windows" / "linux" build (default: what Steam installed)
     launch_script: bool = False           # also write a plain <Game>.sh next to the image
     batocera: bool = False                # also write dist/batocera/<Game>.sh + .sh.keys (Batocera Ports)
+    sdl_input: bool = True                # Windows games: Proton reads controllers through SDL (PROTON_PREFER_SDL)
 
     def __post_init__(self) -> None:
         self.normalize()

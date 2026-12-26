@@ -119,6 +119,10 @@ class OptionsPanel(Gtk.Box):
             label="Create a Batocera launch script",
             tooltip_text="Writes batocera/<Game>.sh and its .sh.keys (Hotkey + Start quits). Copy them with the "
                          "image to /userdata/roms/ports/ and the game appears under Ports")
+        self.sdl_input = Gtk.CheckButton(
+            label="Read controllers through SDL",
+            tooltip_text="Sets PROTON_PREFER_SDL. Try it when a game ignores the controller but takes the keyboard "
+                         "(some Rewired games). Needs a rebuild")
         scripts_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         scripts_box.append(self.launch_script)
         scripts_box.append(self.batocera)
@@ -138,6 +142,7 @@ class OptionsPanel(Gtk.Box):
             ("Executable", self.exe, "Game exe relative to the install folder"),
             ("Arguments", args_box, "Replace the launch arguments from goggame-*.info"),
             ("Compression", self.compression, "DwarFS level for the game layer: lower builds faster, higher is smaller"),
+            ("Controller", self.sdl_input, None),
             ("Launch scripts", scripts_box, None),
         ]
         self.row_labels: dict[Gtk.Widget, Gtk.Label] = {}
@@ -195,6 +200,7 @@ class OptionsPanel(Gtk.Box):
             effective = self._chosen_platform() or default
         native = effective == "linux"
         self.proton.set_sensitive(not native)
+        self.sdl_input.set_sensitive(not native)
         self.proton.set_tooltip_text("Linux build: Proton isn't used" if native else
                                      "GE-Proton release to download, or a Proton already installed on this machine")
         if steam and effective != src.game.platform:
@@ -276,6 +282,7 @@ class OptionsPanel(Gtk.Box):
         self.compression.set_selected(0 if s.compression_level is None else s.compression_level + 1)
         self.launch_script.set_active(s.launch_script)
         self.batocera.set_active(s.batocera)
+        self.sdl_input.set_active(s.sdl_input)
         for p, check in self.perm_checks.items():
             check.set_active(p in s.perms)
 
@@ -313,6 +320,7 @@ class OptionsPanel(Gtk.Box):
             platform=self._chosen_platform(),
             launch_script=self.launch_script.get_active(),
             batocera=self.batocera.get_active(),
+            sdl_input=self.sdl_input.get_active(),
         )
 
     def save(self, only_if_changed: bool = False) -> None:

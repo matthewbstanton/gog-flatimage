@@ -47,6 +47,8 @@ PACKAGES = [
     "pcsclite",
     "libusb", "lib32-libusb",
     "sqlite", "lib32-sqlite",
+    # winebus hands every gamepad to its SDL backend; without libSDL2 no controller reaches the game.
+    "sdl2-compat",
 ]
 
 

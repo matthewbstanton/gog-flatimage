@@ -40,6 +40,9 @@ def _add_build_args(p: argparse.ArgumentParser) -> None:
                    help="also write a plain <Game>.sh launch script next to the image (default: no)")
     p.add_argument("--batocera", action=argparse.BooleanOptionalAction,
                    help="also write a Batocera launch script + .keys in <output>/batocera/ (default: no)")
+    p.add_argument("--sdl-input", action=argparse.BooleanOptionalAction,
+                   help="Windows games: have Proton read controllers through SDL, for games that ignore the pad "
+                        "(default: yes)")
     p.add_argument("--save", action="store_true", help="remember these options in the game's properties file")
     p.add_argument("--keep-work", action="store_true", help="keep the work dir after a successful build")
     p.add_argument("--reinstall", action="store_true", help="rerun the installers even if a previous install exists")
@@ -59,6 +62,7 @@ def _merge(a: argparse.Namespace, folder: Path, single: bool) -> GameSettings:
         "platform": a.platform,
         "launch_script": a.launch_script,
         "batocera": a.batocera,
+        "sdl_input": a.sdl_input,
     }
     if single:
         overrides.update(name=a.name, exe=a.exe, args=a.args)
@@ -84,6 +88,7 @@ def _options(a: argparse.Namespace, s: GameSettings) -> BuildOptions:
         platform=s.platform,
         launch_script=s.launch_script,
         batocera=s.batocera,
+        sdl_input=s.sdl_input,
         exe=s.exe,
         args=shlex.split(s.args) if s.args is not None else None,
         name=s.name,
