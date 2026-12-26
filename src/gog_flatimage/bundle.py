@@ -49,7 +49,7 @@ def build_bundle(output: Path, work_dir: Path, fim_version: str, distro: str) ->
 
     img.set_perms(ALL_PERMS)
     # Fedora Atomic and friends keep homes in /var/home, which only $HOME is mounted over.
-    img.bind("rw", "$HOME", "/var/home/$USER")
+    img.bind("rw", "$HOME", "/var/home/$USER", expand=True)
     img.set_boot(BOOT)
     img.commit()
 

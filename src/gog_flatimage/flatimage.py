@@ -29,6 +29,10 @@ exec setsid -w sh -c 'echo $$ >> "$0"; "$@"; rc=$?; sed -i "/^$$\\$/d" "$0"; exi
 """
 
 
+def _wordexp_escape(path: str) -> str:
+    return "".join(c if c.isalnum() or c in "/._-+,:=@%" else "\\" + c for c in path)
+
+
 def _host_groups() -> Path:
     return Path(f"/tmp/gog-flatimage-{os.getpid()}.groups")
 
@@ -112,7 +116,11 @@ class FlatImage:
     def set_env(self, env: dict[str, str]) -> None:
         self.fim("env", "set", *(f"{k}={v}" for k, v in env.items()))
 
-    def bind(self, kind: str, src: str | os.PathLike, dst: str) -> None:
+    def bind(self, kind: str, src: str | os.PathLike, dst: str, expand: bool = False) -> None:
+        """Bind src to dst. FlatImage word-expands both, so a space would silently break the
+        bind (it just doesn't appear); paths are escaped unless ``expand`` asks for $VARS."""
+        if not expand:
+            src, dst = _wordexp_escape(str(src)), _wordexp_escape(dst)
         self.fim("bind", "add", kind, src, dst)
 
     def clear_binds(self) -> None:

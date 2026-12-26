@@ -74,6 +74,7 @@ Files are placed in the image by writing directly into the overlay's upper dir o
 
 **FlatImage v2.0.1** (v3 is a Rust alpha with a different CLI; stay on v2 unless asked):
 - **`fim-bind del <n>` returns 0 even when there's nothing to delete.** Use `fim-bind list` (JSON on stdout) and delete indices from highest to lowest (`FlatImage.clear_binds`).
+- **`fim-bind` word-expands src and dst** (that's how `$HOME` works), so an unescaped space makes the bind silently vanish inside the container. `FlatImage.bind` backslash-escapes paths unless `expand=True`.
 - **Directories that exist only in a lower layer aren't copied up** by `mkdir -p` inside the container. When writing into `upper` from the host, create parents yourself (`_write_host`).
 - **The `media` and `home` permissions mount the host's `/mnt`, `/media`, `/run/media` and `$HOME` over the container's.** So the installer bind lives at `/opt/gog-installers`, never under `/mnt`. Permissions default to *all*, so this matters.
 - **Inside the container every file appears owned by the running user,** so prefixes are portable across UIDs.
