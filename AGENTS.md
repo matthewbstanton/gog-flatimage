@@ -93,7 +93,7 @@ Files are placed in the image by writing directly into the overlay's upper dir o
 - **Undocumented formats:** Steam's appinfo cache is a sharded binary format, so launch targets are guessed instead (`gameinfo.guess_exe` / `guess_linux_exe`).
 - **DepotDownloader 3.4.0** bundles .NET 9, which needs OpenSSL 3. Fedora 45 only has OpenSSL 4, so it runs inside a copy of the runtime (`~/.cache/gog-flatimage/tools/tools.flatimage`, perms `network,home`). Its stdin is `/dev/null`; the UI watches stdout for the QR code and the `Success! ... -username X` line.
 
-**Batocera:** native Unity games embed SDL with their own controller database, which can jumble buttons under Batocera's drivers. The Batocera script turns `/userdata/system/configs/emulationstation/es_input.cfg` into `SDL_GAMECONTROLLERCONFIG` (host env passes into the container). Batocera names buttons SNES-style: its `b` is SDL's `a` (south).
+**Batocera:** its xone driver names Xbox Series pads "Microsoft Xbox Controller" (SDL GUID bus `0006`, virtual). Team Cherry's Unity games only match names containing "xbox one", "xbox series" or "switch" and otherwise use a jumbled default layout (their Player.log says "Unable to match controller of name"). Unity takes the name from the SDL mapping, so the Batocera script exports `SDL_GAMECONTROLLERCONFIG` with the standard Xbox layout named "Xbox One Controller" for every Microsoft (`5e04`) GUID in `/userdata/system/configs/emulationstation/es_input.cfg`. Verified on a wired pad. Host env passes into the container.
 
 **GOG Linux installers:** makeself plus MojoSetup with a zip appended. Python's `zipfile` reads them directly. Keep modes from `external_attr >> 16`, recreate symlinks, and reject paths that escape the target.
 

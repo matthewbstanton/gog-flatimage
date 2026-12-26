@@ -18,7 +18,7 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from .discover import GameSource, discover, is_game_folder  # noqa: E402
 from .flatimage import ALL_PERMS  # noqa: E402
@@ -119,13 +119,16 @@ class OptionsPanel(Gtk.Box):
             label="Create a Batocera launch script",
             tooltip_text="Writes batocera/<Game>.sh and its .sh.keys (Hotkey + Start quits). Copy them with the "
                          "image to /userdata/roms/ports/ and the game appears under Ports")
+        self.batocera_xbox_name = Gtk.CheckButton(
+            label="Name Xbox controllers “Xbox One Controller”",
+            tooltip_text="Batocera calls Xbox pads “Microsoft Xbox Controller”, which games such as Hollow Knight "
+                         "don't recognise, so their buttons come out jumbled. The script renames them for the game")
+        self.batocera.bind_property("active", self.batocera_xbox_name, "sensitive",
+                                    GObject.BindingFlags.SYNC_CREATE)
         self.sdl_input = Gtk.CheckButton(
             label="Read controllers through SDL",
             tooltip_text="Sets PROTON_PREFER_SDL. Try it when a game ignores the controller but takes the keyboard "
                          "(some Rewired games). Needs a rebuild")
-        scripts_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        scripts_box.append(self.launch_script)
-        scripts_box.append(self.batocera)
         self.platform = Gtk.DropDown.new_from_strings(["As installed", "Windows", "Linux"])
         self.platform.set_halign(Gtk.Align.START)
         self.platform.connect("notify::selected", lambda *_: self._platform_changed())
@@ -143,7 +146,7 @@ class OptionsPanel(Gtk.Box):
             ("Arguments", args_box, "Replace the launch arguments from goggame-*.info"),
             ("Compression", self.compression, "DwarFS level for the game layer: lower builds faster, higher is smaller"),
             ("Controller", self.sdl_input, None),
-            ("Launch scripts", scripts_box, None),
+            ("Launch script", self.launch_script, None),
         ]
         self.row_labels: dict[Gtk.Widget, Gtk.Label] = {}
         for i, (label, widget, tip) in enumerate(rows):
@@ -155,6 +158,9 @@ class OptionsPanel(Gtk.Box):
             if tip:
                 widget.set_tooltip_text(tip)
         self.platform_row = platform_box
+
+        self.append(self._section("Batocera"))
+        self.append(self.batocera)
 
         self.append(self._section("DLC"))
         self.dlc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -168,6 +174,8 @@ class OptionsPanel(Gtk.Box):
         for check in self.perm_checks.values():
             perms.append(check)
         advanced.append(perms)
+        advanced.append(self._section("Batocera"))
+        advanced.append(self.batocera_xbox_name)
         self.append(Gtk.Expander(label="Advanced", child=advanced, margin_top=6))
 
         buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END, margin_top=8)
@@ -282,6 +290,7 @@ class OptionsPanel(Gtk.Box):
         self.compression.set_selected(0 if s.compression_level is None else s.compression_level + 1)
         self.launch_script.set_active(s.launch_script)
         self.batocera.set_active(s.batocera)
+        self.batocera_xbox_name.set_active(s.batocera_xbox_name)
         self.sdl_input.set_active(s.sdl_input)
         for p, check in self.perm_checks.items():
             check.set_active(p in s.perms)
@@ -320,6 +329,7 @@ class OptionsPanel(Gtk.Box):
             platform=self._chosen_platform(),
             launch_script=self.launch_script.get_active(),
             batocera=self.batocera.get_active(),
+            batocera_xbox_name=self.batocera_xbox_name.get_active(),
             sdl_input=self.sdl_input.get_active(),
         )
 

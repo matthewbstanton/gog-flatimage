@@ -49,6 +49,7 @@ class BuildOptions:
     platform: str | None = None  # Steam games: "windows" / "linux" (default: the installed build)
     launch_script: bool = False  # also write a plain <Game>.sh next to the image
     batocera: bool = False  # also write dist/batocera/<Game>.sh + .sh.keys for Batocera's Ports
+    batocera_xbox_name: bool = True  # the Batocera script renames Xbox pads so Unity games map them right
     sdl_input: bool = True  # Proton reads controllers through SDL instead of hidraw (PROTON_PREFER_SDL)
     exe: str | None = None
     args: list[str] | None = None
@@ -243,7 +244,7 @@ def _write_scripts(out: Path, name: str, opts: BuildOptions) -> None:
     if opts.launch_script:
         write_launch_script(out, name)
     if opts.batocera:
-        write_batocera_script(out, name)
+        write_batocera_script(out, name, opts.batocera_xbox_name)
 
 
 def build_game(src: GameSource | SteamSource, opts: BuildOptions) -> Path:

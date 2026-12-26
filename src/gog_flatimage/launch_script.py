@@ -31,50 +31,20 @@ export DISPLAY="${{DISPLAY:-:0.0}}"
 {sdl_config}{ensure_exec}exec ./{image_q} "$@"
 """
 
-# Games (native Unity/SDL ones and Wine's SDL backend alike) map pads with their own SDL
-# database, which can disagree with Batocera's drivers (xpadneo etc.) and jumble the
-# buttons. Hand them the mapping set up in Batocera's controller menu instead, the way
-# Batocera's own SDL emulators get it. Batocera's names follow the SNES layout (b = south).
-SDL_CONFIG = r"""ES_INPUT=/userdata/system/configs/emulationstation/es_input.cfg
-if [ -z "$SDL_GAMECONTROLLERCONFIG" ] && [ -r "$ES_INPUT" ] && command -v python3 >/dev/null; then
-    SDL_GAMECONTROLLERCONFIG="$(python3 - "$ES_INPUT" <<'EOF'
-import sys, xml.etree.ElementTree as ET
-SDL = {"b": "a", "a": "b", "y": "x", "x": "y", "pageup": "leftshoulder", "pagedown": "rightshoulder",
-       "l2": "lefttrigger", "r2": "righttrigger", "l3": "leftstick", "r3": "rightstick", "start": "start",
-       "select": "back", "hotkey": "guide", "up": "dpup", "down": "dpdown", "left": "dpleft", "right": "dpright",
-       "joystick1left": "leftx", "joystick1up": "lefty", "joystick2left": "rightx", "joystick2up": "righty"}
-lines = []
-for cfg in ET.parse(sys.argv[1]).getroot().iter("inputConfig"):
-    guid = cfg.get("deviceGUID") or ""
-    if cfg.get("type") != "joystick" or len(guid) != 32:
-        continue
-    fields, used = [], set()
-    for inp in cfg.iter("input"):
-        name, kind, idx = SDL.get(inp.get("name")), inp.get("type"), inp.get("id")
-        value = int(inp.get("value") or 0)
-        if kind == "button":
-            src = f"b{idx}"
-        elif kind == "hat":
-            src = f"h{idx}.{value}"
-        elif kind == "axis" and name in ("leftx", "lefty", "rightx", "righty"):
-            src = f"a{idx}" + ("~" if value > 0 else "")
-        elif kind == "axis" and name and name.startswith("dp"):
-            src = f"{'+' if value > 0 else '-'}a{idx}"
-        elif kind == "axis":
-            src = f"a{idx}"
-        else:
-            continue
-        if not name or src in used:  # e.g. hotkey on the select button: keep it as back only
-            continue
-        used.add(src)
-        fields.append(f"{name}:{src}")
-    if fields:
-        # Zero the name CRC (SDL >= 2.26) so SDL builds of other versions still match.
-        name = (cfg.get("deviceName") or "Controller").replace(",", " ")
-        lines.append(f"{guid[:4]}0000{guid[8:]},{name},{','.join(fields)},")
-print("\n".join(lines))
-EOF
-)" && export SDL_GAMECONTROLLERCONFIG
+# Batocera's xone driver names Xbox pads "Microsoft Xbox Controller". Hollow Knight (and other
+# Team Cherry games) only recognise pads whose name contains "xbox one", "xbox series" or
+# "switch", and fall back to a jumbled default layout otherwise. Unity takes the name from the
+# SDL mapping, so give every Microsoft pad Batocera knows the standard Xbox layout under a
+# name the games match. (Tested on Batocera with a wired Xbox Series pad.) The full layout
+# is needed: SDL has no way to rename a pad without mapping it.
+SDL_CONFIG = r"""# Name Xbox pads "Xbox One Controller" so Unity games pick the right layout.
+ES_INPUT=/userdata/system/configs/emulationstation/es_input.cfg
+XBOX='a:b0,b:b1,x:b2,y:b3,back:b6,guide:b8,start:b7,leftshoulder:b4,rightshoulder:b5,leftstick:b9,rightstick:b10,lefttrigger:a2,righttrigger:a5,leftx:a0,lefty:a1,rightx:a3,righty:a4,dpup:h0.1,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,'
+if [ -r "$ES_INPUT" ]; then
+    MAPS="$(grep -o 'deviceGUID="[0-9a-f]\{8\}5e04[0-9a-f]\{20\}"' "$ES_INPUT" | cut -d'"' -f2 | sort -u | sed "s/\$/,Xbox One Controller,$XBOX/")"
+    # After any mappings Batocera already set: for the same pad, the last one wins.
+    [ -n "$MAPS" ] && export SDL_GAMECONTROLLERCONFIG="${SDL_GAMECONTROLLERCONFIG:+$SDL_GAMECONTROLLERCONFIG
+}$MAPS"
 fi
 """
 
@@ -114,10 +84,10 @@ def write_launch_script(image: Path, display_name: str) -> Path:
     return script
 
 
-def write_batocera_script(image: Path, display_name: str) -> Path:
+def write_batocera_script(image: Path, display_name: str, xbox_name: bool = True) -> Path:
     script = image.parent / "batocera" / script_name(display_name)
     keys = script.with_name(script.name + ".keys")
-    _write(script, BATOCERA, image, display_name, keys=keys.name, sdl_config=SDL_CONFIG)
+    _write(script, BATOCERA, image, display_name, keys=keys.name, sdl_config=SDL_CONFIG if xbox_name else "")
     keys.write_text(json.dumps(KEYS, indent=2) + "\n")
     log.info("Batocera launch script: %s (+ %s)", script, keys.name)
     return script

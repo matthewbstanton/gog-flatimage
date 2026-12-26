@@ -40,6 +40,9 @@ def _add_build_args(p: argparse.ArgumentParser) -> None:
                    help="also write a plain <Game>.sh launch script next to the image (default: no)")
     p.add_argument("--batocera", action=argparse.BooleanOptionalAction,
                    help="also write a Batocera launch script + .keys in <output>/batocera/ (default: no)")
+    p.add_argument("--batocera-xbox-name", action=argparse.BooleanOptionalAction,
+                   help="in the Batocera script, name Xbox controllers \"Xbox One Controller\" so games such as "
+                        "Hollow Knight map their buttons right (default: yes)")
     p.add_argument("--sdl-input", action=argparse.BooleanOptionalAction,
                    help="Windows games: have Proton read controllers through SDL, for games that ignore the pad "
                         "(default: yes)")
@@ -62,6 +65,7 @@ def _merge(a: argparse.Namespace, folder: Path, single: bool) -> GameSettings:
         "platform": a.platform,
         "launch_script": a.launch_script,
         "batocera": a.batocera,
+        "batocera_xbox_name": a.batocera_xbox_name,
         "sdl_input": a.sdl_input,
     }
     if single:
@@ -88,6 +92,7 @@ def _options(a: argparse.Namespace, s: GameSettings) -> BuildOptions:
         platform=s.platform,
         launch_script=s.launch_script,
         batocera=s.batocera,
+        batocera_xbox_name=s.batocera_xbox_name,
         sdl_input=s.sdl_input,
         exe=s.exe,
         args=shlex.split(s.args) if s.args is not None else None,
