@@ -26,6 +26,7 @@ PYTHONPATH=src python3 -m gog_flatimage steam                         # Steam de
 PYTHONPATH=src python3 -m gog_flatimage proton                        # Proton detection
 /usr/bin/python3 -m py_compile src/gog_flatimage/*.py                 # syntax check (system Python has GTK)
 ./gog-flatimage-ui.sh                                                 # the UI
+./build-bundle.sh                                                     # the tool as dist/gog-flatimage.flatimage (~2 min)
 ```
 
 - **UI needs GTK:** the default `python3` on the dev machine is Homebrew's, which has no GTK, so the UI only imports under `/usr/bin/python3`. `cli._run_ui` re-execs there automatically.
@@ -49,7 +50,9 @@ src/gog_flatimage/
   proton.py        GE-Proton releases/downloads, installed-Proton detection, umu-id lookup
   gameinfo.py      goggame-*.info parsing; exe guessing (Windows and Linux)
   launch_script.py optional <Game>.sh and Batocera <Game>.sh + .sh.keys
+  bundle.py        `bundle` command / build-bundle.sh: the tool itself as dist/gog-flatimage.flatimage
   data/gog-launch  launcher that runs *inside* the image (boot command)
+  data/gog-flatimage-boot  boot command of the bundle (UI with no args, else the CLI)
 ```
 
 ## Build pipeline
@@ -90,6 +93,13 @@ Files are placed in the image by writing directly into the overlay's upper dir o
 - **DepotDownloader 3.4.0** bundles .NET 9, which needs OpenSSL 3. Fedora 45 only has OpenSSL 4, so it runs inside a copy of the runtime (`~/.cache/gog-flatimage/tools/tools.flatimage`, perms `network,home`). Its stdin is `/dev/null`; the UI watches stdout for the QR code and the `Success! ... -username X` line.
 
 **GOG Linux installers:** makeself plus MojoSetup with a zip appended. Python's `zipfile` reads them directly. Keep modes from `external_attr >> 16`, recreate symlinks, and reject paths that escape the target.
+
+**The bundle (gog-flatimage.flatimage):**
+- **A FlatImage started inside another FlatImage hangs:** `fim_boot` spins at 100% CPU right after spawning `dwarfs` for its first layer. (It worked exactly once in testing; fusermount3 and clearing `FIM_*` weren't enough.) So the bundle never nests: every image is started through `flatimage.image_cmd`, which inside the bundle goes through FlatImage's `fim_portal` and runs on the host. Any new code that runs a `.flatimage` must use `image_cmd`.
+- **`fim_portal` forwards the caller's environment,** including the bundle's `FIM_*` state, which makes the image take the bundle's data dir for its own ("Another instance is running on ..."). The boot script lists those variables in `GOG_FLATIMAGE_FIM_VARS`, and the host side unsets exactly them, so `FIM_COMPRESSION_LEVEL` still gets through. The portal also doesn't keep the working directory (`image_cmd` passes it) and can't run a bare image path ("program not found"), hence the `sh -c` wrapper.
+- **Killing `fim_portal` doesn't kill the host process.** Host-side commands run under `setsid` and list their process group in `/tmp/gog-flatimage-<pid>.groups` (the bundle shares the host's `/tmp`) while they run. The CLI kills what's listed on SIGTERM (the UI's Stop), Ctrl-C or exit (`stop_host_processes`).
+- **Only `$HOME` is mounted, at `/home/<user>`.** Fedora Atomic paths (`/var/home/<user>`, from `cwd`, `libraryfolders.vdf` and so on) would be missing, so the bundle binds `$HOME` to `/var/home/$USER` (fim-bind expands variables).
+- **FlatImage ignores `TMPDIR`:** `/tmp/fim` is hardcoded.
 
 **Shell:** `pkill -f pattern` matches its own shell command line. Use a self-excluding pattern such as `pkill -f '[/]opt/gog/linux/Game/'`.
 

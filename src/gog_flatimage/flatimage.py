@@ -17,6 +17,44 @@ FLATIMAGE_REPO = "flatimage/flatimage"
 DEFAULT_VERSION = "v2.0.1"
 DEFAULT_DISTRO = "arch"
 
+# Set by the gog-flatimage bundle's boot script (see bundle.py): FlatImages started from
+# inside a FlatImage hang, so the bundle runs them on the host through fim_portal.
+PORTAL_ENV = "GOG_FLATIMAGE_PORTAL"
+# On the host: clear the bundle's own FIM_* variables (listed by the boot script), which
+# would make the image think it is the bundle; then run it in its own session, listed in
+# a file (/tmp is shared) while it runs. Killing fim_portal doesn't reach the host side,
+# so stop_host_processes() kills what's listed.
+_HOST_RUN = """unset $GOG_FLATIMAGE_FIM_VARS; cd "$2" 2>/dev/null || cd /; groups=$1; shift 2
+exec setsid -w sh -c 'echo $$ >> "$0"; "$@"; rc=$?; sed -i "/^$$\\$/d" "$0"; exit $rc' "$groups" "$@"
+"""
+
+
+def _host_groups() -> Path:
+    return Path(f"/tmp/gog-flatimage-{os.getpid()}.groups")
+
+
+def image_cmd(*args: str | os.PathLike) -> list[str]:
+    """Command line that runs a FlatImage, on the host when we are inside the bundle."""
+    cmd = [str(a) for a in args]
+    if os.environ.get(PORTAL_ENV):
+        return ["fim_portal", "sh", "-c", _HOST_RUN, "sh", str(_host_groups()), os.getcwd(),
+                os.path.abspath(cmd[0]), *cmd[1:]]
+    return cmd
+
+
+def stop_host_processes() -> None:
+    """Kill the images this process started on the host through the portal (bundle only)."""
+    groups = _host_groups()
+    try:
+        ids = groups.read_text().split()
+    except OSError:
+        return
+    if ids:
+        subprocess.run(["fim_portal", "sh", "-c", 'for g; do kill -TERM -- "-$g" 2>/dev/null; done; true', "sh",
+                        *ids], timeout=30, check=False)
+    groups.unlink(missing_ok=True)
+
+
 # Everything `fim-perms` accepts (besides the catch-all "all").
 ALL_PERMS = ["audio", "dbus_system", "dbus_user", "dev", "gpu", "home", "input", "media",
              "network", "optical", "shm", "udev", "usb", "wayland", "xorg"]
@@ -57,7 +95,7 @@ class FlatImage:
 
     def fim(self, command: str, *args: str | os.PathLike, env: dict | None = None, check: bool = True) -> int:
         full_env = dict(os.environ, **(env or {}))
-        return run([self.path, f"fim-{command}", *args], env=full_env, check=check)
+        return run(image_cmd(self.path, f"fim-{command}", *args), env=full_env, check=check)
 
     def exec(self, *args: str | os.PathLike, check: bool = True) -> int:
         return self.fim("exec", *args, check=check)
@@ -74,11 +112,12 @@ class FlatImage:
     def set_env(self, env: dict[str, str]) -> None:
         self.fim("env", "set", *(f"{k}={v}" for k, v in env.items()))
 
-    def bind(self, kind: str, src: Path, dst: str) -> None:
+    def bind(self, kind: str, src: str | os.PathLike, dst: str) -> None:
         self.fim("bind", "add", kind, src, dst)
 
     def clear_binds(self) -> None:
-        out = subprocess.run([self.path, "fim-bind", "list"], capture_output=True, text=True, check=True).stdout
+        out = subprocess.run(image_cmd(self.path, "fim-bind", "list"), capture_output=True, text=True,
+                             check=True).stdout
         binds = json.loads(out) if out.strip() else {}
         # Indices shift on delete, so remove from the highest down.
         for index in sorted((int(i) for i in binds), reverse=True):

@@ -6,13 +6,14 @@ import argparse
 import logging
 import os
 import shlex
+import signal
 import sys
 from pathlib import Path
 
 from . import __version__
 from .build import BuildOptions, build_game, output_path
 from .discover import discover, is_game_folder
-from .flatimage import DEFAULT_DISTRO, DEFAULT_VERSION
+from .flatimage import DEFAULT_DISTRO, DEFAULT_VERSION, PORTAL_ENV, stop_host_processes
 from .proton import cached_ge_versions, find_installed_protons, list_ge_releases
 from .settings import GameSettings
 from .steam import SteamSource, find_steam_game, find_steam_games, steam_source
@@ -219,12 +220,27 @@ def main(argv: list[str] | None = None) -> int:
     p_ui = sub.add_parser("ui", help="graphical game picker and settings editor")
     p_ui.add_argument("root", type=Path, nargs="?", default=Path("installers"))
 
+    p_bundle = sub.add_parser("bundle", help="package gog-flatimage itself (UI + CLI) as one FlatImage")
+    p_bundle.add_argument("-o", "--output", type=Path, default=Path("dist/gog-flatimage.flatimage"),
+                          help="where the bundle goes (default: dist/gog-flatimage.flatimage)")
+    p_bundle.add_argument("--work-dir", type=Path, default=Path("build"), help="scratch space (default: build)")
+    p_bundle.add_argument("--flatimage-version", default=DEFAULT_VERSION,
+                          help=f"FlatImage release (default: {DEFAULT_VERSION})")
+    p_bundle.add_argument("--distro", default=DEFAULT_DISTRO, help=f"FlatImage base distro (default: {DEFAULT_DISTRO})")
+
     a = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format="%(levelname)s: %(message)s")
+    if os.environ.get(PORTAL_ENV):
+        # The UI's Stop sends SIGTERM; images we started on the host have to go too.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
     try:
         if a.command == "ui":
             return _run_ui(a.root)
+        if a.command == "bundle":
+            from .bundle import build_bundle
+            build_bundle(a.output, a.work_dir, a.flatimage_version, a.distro)
+            return 0
         if a.command == "proton":
             _print_protons(a.all)
             return 0
@@ -259,6 +275,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    finally:
+        if os.environ.get(PORTAL_ENV):
+            stop_host_processes()
     return 0
 
 

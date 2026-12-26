@@ -68,6 +68,28 @@ PYTHONPATH=src python3 -m gog_flatimage build installers/Atari50
 `PYTHONPATH=src python3 -m gog_flatimage` prefix. The examples below use the
 short form.
 
+### The builder as one file
+
+The builder can be packaged as a FlatImage too, so it runs on any Linux machine
+without Python or GTK installed:
+
+```sh
+./build-bundle.sh                                # -> dist/gog-flatimage.flatimage (about 420 MiB, ~2 minutes)
+./build-bundle.sh -o ~/Games/gog-flatimage.flatimage
+```
+
+Put `gog-flatimage.flatimage` next to an `installers/` folder and run it. With
+no arguments it opens the UI on that folder, and finished games go to `dist/`
+beside it. With arguments it works as the command line:
+
+```sh
+./gog-flatimage.flatimage                          # the UI
+./gog-flatimage.flatimage build installers/Atari50 # any command from "Command line"
+```
+
+It needs the same thing as a game image (FUSE and user namespaces) and sees your
+home folder plus `/mnt`, `/media` and `/run/media`, so keep the installers there.
+
 ## Requirements
 
 **To build:**

@@ -19,7 +19,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-from .flatimage import FlatImage
+from .flatimage import FlatImage, image_cmd
 from .util import CACHE_DIR, BuildError, copy_file, download, log
 
 DD_VERSION = "3.4.0"
@@ -69,7 +69,7 @@ def _tools_image(runtime: Path) -> FlatImage:
 
 def _run(img: FlatImage, args: list[str]) -> tuple[int, str | None]:
     """Run DepotDownloader, echoing its output (so the UI can show the QR code)."""
-    cmd = [str(img.path), "fim-exec", "env", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1", *args]
+    cmd = image_cmd(img.path, "fim-exec", "env", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1", *args)
     account = None
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, errors="replace") as proc:

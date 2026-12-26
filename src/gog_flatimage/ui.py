@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import gi
@@ -31,8 +32,23 @@ COMPRESSION = ["Default (7)", *(str(i) for i in range(10))]
 LOG_MAX_LINES = 5000
 
 
+@dataclass
+class EmptyProject:
+    """A folder under installers/ with no GOG installers in it yet. It's listed so its
+    options can be set up front, but it can't be built."""
+
+    root: Path
+    id: str
+    platforms: tuple[str, ...] = ()
+    dlcs: list = field(default_factory=list)
+
+    @property
+    def display_name(self) -> str:
+        return self.id
+
+
 class GameRow(Gtk.ListBoxRow):
-    def __init__(self, src: GameSource | SteamSource):
+    def __init__(self, src: GameSource | SteamSource | EmptyProject):
         super().__init__()
         self.src = src
         box = Gtk.Box(spacing=8, margin_top=6, margin_bottom=6, margin_start=6, margin_end=8)
@@ -175,7 +191,7 @@ class OptionsPanel(Gtk.Box):
         if src is None:
             effective = "windows"
         else:
-            default = src.game.platform if steam else src.platforms[0]
+            default = src.game.platform if steam else (src.platforms or ("windows",))[0]
             effective = self._chosen_platform() or default
         native = effective == "linux"
         self.proton.set_sensitive(not native)
@@ -214,7 +230,7 @@ class OptionsPanel(Gtk.Box):
         lbl.add_css_class("heading")
         return lbl
 
-    def show_game(self, src: GameSource | SteamSource) -> None:
+    def show_game(self, src: GameSource | SteamSource | EmptyProject) -> None:
         s = GameSettings.load(src.root)
         if not isinstance(src, SteamSource) and s.platform in src.platforms and s.platform != src.platform:
             src = discover(src.root, src.id, s.platform)  # show that build's installers and DLC
@@ -230,6 +246,10 @@ class OptionsPanel(Gtk.Box):
             self.warning.set_label("⚠ Ships Steam's API: this game may refuse to start without the Steam client. "
                                    "Only DRM-free Steam games are expected to work as standalone images.")
             self.warning.set_visible(g.uses_steam_api)
+        elif isinstance(src, EmptyProject):
+            self.subheading.set_label(f"{src.root}\nNo GOG installers yet: add the setup .exe (and .bin) or "
+                                      "Linux .sh files to this folder, then rescan")
+            self.warning.set_visible(False)
         else:
             kind = "Linux installer (runs natively)" if src.platform == "linux" else "Windows installer"
             self.subheading.set_label(f"{src.root}\nv{src.version} · {len(src.dlcs)} DLC · "
@@ -337,10 +357,18 @@ class Window(Gtk.ApplicationWindow):
 
         self.games = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.games.connect("row-selected", self.on_row_selected)
-        games_scroll = Gtk.ScrolledWindow(child=self.games, width_request=260)
+        games_scroll = Gtk.ScrolledWindow(child=self.games, width_request=260, vexpand=True)
+        new_project = Gtk.Button(label="Create Installer Project", margin_top=6, margin_bottom=6,
+                                 margin_start=6, margin_end=6,
+                                 tooltip_text="Make a folder in the installers folder for a game's GOG installers")
+        new_project.add_css_class("suggested-action")
+        new_project.connect("clicked", lambda _b: self.on_create_project())
+        games_pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        games_pane.append(new_project)
+        games_pane.append(games_scroll)
         self.options = OptionsPanel()
         options_scroll = Gtk.ScrolledWindow(child=self.options, hexpand=True)
-        top = Gtk.Paned(start_child=games_scroll, end_child=options_scroll, position=280,
+        top = Gtk.Paned(start_child=games_pane, end_child=options_scroll, position=280,
                         shrink_start_child=False)
 
         self.log_view = Gtk.TextView(editable=False, monospace=True, cursor_visible=False,
@@ -399,9 +427,10 @@ class Window(Gtk.ApplicationWindow):
         self.current_row = None
         found = 0
         if self.root.is_dir():
-            for folder in sorted(p for p in self.root.iterdir() if is_game_folder(p)):
+            for folder in sorted(p for p in self.root.iterdir() if p.is_dir() and not p.name.startswith(".")):
                 try:
-                    self.games.append(GameRow(discover(folder)))
+                    src = discover(folder) if is_game_folder(folder) else EmptyProject(folder.resolve(), folder.name)
+                    self.games.append(GameRow(src))
                     found += 1
                 except BuildError as e:
                     self.log(f"skipping {folder.name}: {e}\n")
@@ -455,7 +484,9 @@ class Window(Gtk.ApplicationWindow):
             if row in self.queue:
                 continue
             img = self.image_path(row)
-            if row.src.root in self.results:
+            if isinstance(row.src, EmptyProject):
+                row.status.set_label("no installers")
+            elif row.src.root in self.results:
                 row.status.set_label(self.results[row.src.root])
             else:
                 row.status.set_label(f"built {img.stat().st_size / 2**30:.1f} GiB" if img.exists() else "")
@@ -480,6 +511,77 @@ class Window(Gtk.ApplicationWindow):
 
         dialog.select_folder(self, None, done)
 
+    def on_create_project(self) -> None:
+        win = Gtk.Window(title="Create Installer Project", transient_for=self, modal=True, resizable=False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12, margin_bottom=12,
+                      margin_start=12, margin_end=12)
+        entry = Gtk.Entry(placeholder_text="Game name", activates_default=True, width_chars=36)
+        error = Gtk.Label(xalign=0, visible=False)
+        error.add_css_class("error")
+        cancel = Gtk.Button(label="Cancel")
+        create = Gtk.Button(label="Create")
+        create.add_css_class("suggested-action")
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        buttons.append(cancel)
+        buttons.append(create)
+        for w in (Gtk.Label(label="Game name:", xalign=0), entry, error, buttons):
+            box.append(w)
+        win.set_child(box)
+        win.set_default_widget(create)
+
+        def submit(_w) -> None:
+            name = entry.get_text().strip()
+            if not name or name in (".", "..") or "/" in name or "\0" in name:
+                error.set_label("Enter a name without slashes")
+                error.set_visible(True)
+                return
+            folder = self.root / name
+            existed = folder.is_dir()
+            try:
+                (folder / "dlc").mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                error.set_label(f"Could not create the folder: {e.strerror}")
+                error.set_visible(True)
+                return
+            win.close()
+            self._project_created(folder, existed)
+
+        cancel.connect("clicked", lambda _b: win.close())
+        create.connect("clicked", submit)
+        win.present()
+
+    def _project_created(self, folder: Path, existed: bool) -> None:
+        win = Gtk.Window(title="Installer Project Ready", transient_for=self, modal=True, resizable=False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12, margin_bottom=12,
+                      margin_start=12, margin_end=12)
+        path = Gtk.Label(label=str(folder), selectable=True, xalign=0, wrap=True,
+                         wrap_mode=Pango.WrapMode.CHAR, max_width_chars=60)
+        path.add_css_class("monospace")
+        hint = Gtk.Label(label="Add your GOG installer files into this folder, then press ⟳ to rescan.\n"
+                               "DLC installers go in the dlc/ subfolder inside it.", xalign=0, wrap=True)
+        open_btn = Gtk.Button(label="Open Folder")
+        open_btn.connect("clicked", lambda _b: Gtk.FileLauncher(file=Gio.File.new_for_path(str(folder)))
+                         .launch(win, None, None))
+        ok = Gtk.Button(label="OK")
+        ok.add_css_class("suggested-action")
+        ok.connect("clicked", lambda _b: win.close())
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        buttons.append(open_btn)
+        buttons.append(ok)
+        for w in (Gtk.Label(label="This folder already existed:" if existed else "Created:", xalign=0),
+                  path, hint, buttons):
+            box.append(w)
+        win.set_child(box)
+        win.set_default_widget(ok)
+        win.connect("close-request", lambda _w: (self._select_folder(folder), False)[1])
+        win.present()
+
+    def _select_folder(self, folder: Path) -> None:
+        self.load_games()
+        for row in self.rows():
+            if row.src.root == folder.resolve():
+                self.games.select_row(row)
+
     # -- building --------------------------------------------------------------
 
     def start_builds(self, checked: bool) -> None:
@@ -488,6 +590,13 @@ class Window(Gtk.ApplicationWindow):
         rows = [r for r in rows if r is not None and r not in self.queue]
         if not rows:
             self.status.set_label("Nothing to build: check some games first" if checked else "Select a game")
+            return
+        if empty := [r for r in rows if isinstance(r.src, EmptyProject)]:
+            names = "\n".join(f"• {r.src.root}" for r in empty)
+            Gtk.AlertDialog(message="No GOG installers found", modal=True,
+                            detail=f"Add the game's GOG installer files to:\n{names}\n\n"
+                                   "then press ⟳ to rescan and build again.").show(self)
+            self.status.set_label("Build cancelled: no GOG installers")
             return
         existing = [r for r in rows if self.image_path(r).exists()]
         if not existing:

@@ -13,7 +13,7 @@ from pathlib import Path
 from .discover import GameSource, discover
 from .launch_script import write_batocera_script, write_launch_script
 from .gog_linux import extract_game
-from .flatimage import ALL_PERMS, DEFAULT_DISTRO, DEFAULT_VERSION, FlatImage
+from .flatimage import ALL_PERMS, DEFAULT_DISTRO, DEFAULT_VERSION, FlatImage, image_cmd
 from .gameinfo import GameInfo, guess_linux_exe, read_game_info
 from .proton import ensure_proton, lookup_umu_id, proton_version
 from .runtime import PROTON_PATH, ensure_runtime
@@ -226,7 +226,7 @@ def output_path(src: GameSource | SteamSource, opts: BuildOptions) -> Path:
 def _image_name(image: Path, fallback: str) -> str:
     """The game name recorded in a built image's game.json."""
     try:
-        out = subprocess.run([image, "fim-exec", "cat", f"{GOG_ROOT}/game.json"], capture_output=True,
+        out = subprocess.run(image_cmd(image, "fim-exec", "cat", f"{GOG_ROOT}/game.json"), capture_output=True,
                              text=True, timeout=120).stdout
         return json.loads(out).get("name") or fallback
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as e:

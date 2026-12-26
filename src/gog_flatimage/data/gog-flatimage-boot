@@ -1,0 +1,16 @@
+#!/bin/sh
+# Boot command of the gog-flatimage bundle (see bundle.py).
+#   ./gog-flatimage.flatimage              open the UI on installers/ next to the bundle
+#   ./gog-flatimage.flatimage build ...    any CLI command
+here="${FIM_DIR_SELF:-$PWD}"
+
+# Game and runtime images run on the host through fim_portal (flatimage.image_cmd).
+# fim_portal needs our FIM_* variables; the host side unsets this list before starting an image.
+GOG_FLATIMAGE_FIM_VARS=$(env | sed -n 's/^\(FIM_[A-Za-z0-9_]*\)=.*/\1/p' | tr '\n' ' ')
+export GOG_FLATIMAGE_PORTAL=1 GOG_FLATIMAGE_FIM_VARS
+
+export PYTHONPATH=/opt/gog-flatimage
+if [ $# -eq 0 ]; then
+    exec python3 -m gog_flatimage ui "$here/installers"
+fi
+exec python3 -m gog_flatimage "$@"
