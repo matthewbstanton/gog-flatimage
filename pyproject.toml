@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gog-flatimage"
+version = "0.1.0"
+description = "Install GOG Windows games with Proton and commit them into a single runnable FlatImage"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+icons = ["Pillow"]
+
+[project.scripts]
+gog-flatimage = "gog_flatimage.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+gog_flatimage = ["data/*"]

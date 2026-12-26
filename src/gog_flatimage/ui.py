@@ -1,0 +1,648 @@
+"""GTK 4 front end: pick games, edit their remembered options, build them.
+
+Each game's options live in installers/<Game>/gog-flatimage.properties, which the
+CLI reads too. Builds run as `python -m gog_flatimage build ...` subprocesses, one
+at a time, with their output streamed into the log pane.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+
+from .discover import GameSource, discover, is_game_folder  # noqa: E402
+from .flatimage import ALL_PERMS  # noqa: E402
+from .proton import cached_ge_versions, find_installed_protons, list_ge_releases  # noqa: E402
+from .settings import GameSettings  # noqa: E402
+from .steam import SteamSource, find_steam_games, steam_source  # noqa: E402
+from .util import BuildError  # noqa: E402
+
+APP_ID = "org.bstanton.GogFlatimage"
+COMPRESSION = ["Default (7)", *(str(i) for i in range(10))]
+LOG_MAX_LINES = 5000
+
+
+class GameRow(Gtk.ListBoxRow):
+    def __init__(self, src: GameSource | SteamSource):
+        super().__init__()
+        self.src = src
+        box = Gtk.Box(spacing=8, margin_top=6, margin_bottom=6, margin_start=6, margin_end=8)
+        self.check = Gtk.CheckButton(tooltip_text="Include in “Build checked”")
+        title = Gtk.Label(label=src.id, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+        self.status = Gtk.Label(xalign=1)
+        self.status.add_css_class("dim-label")
+        widgets = [self.check, title]
+        if isinstance(src, SteamSource):
+            linux = src.game.platform == "linux"
+            tag = Gtk.Label(label="Steam · Linux" if linux else "Steam",
+                            tooltip_text=f"{'Native Linux build' if linux else 'Windows build'}, "
+                                         f"installed by {src.game.source}")
+            tag.add_css_class("dim-label")
+            widgets.append(tag)
+        elif "linux" in src.platforms:
+            both = len(src.platforms) > 1
+            tag = Gtk.Label(label="Win + Linux" if both else "Linux",
+                            tooltip_text="Has Windows and Linux installers" if both else "GOG Linux installer: runs natively")
+            tag.add_css_class("dim-label")
+            widgets.append(tag)
+        for w in (*widgets, self.status):
+            box.append(w)
+        self.set_child(box)
+
+
+class OptionsPanel(Gtk.Box):
+    """Form for one game's GameSettings."""
+
+    def __init__(self):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                         margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
+        self.src: GameSource | None = None
+        self.loaded: GameSettings | None = None
+
+        self.heading = Gtk.Label(xalign=0, wrap=True)
+        self.heading.add_css_class("title-3")
+        self.subheading = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        self.subheading.add_css_class("dim-label")
+        self.warning = Gtk.Label(xalign=0, wrap=True, visible=False)
+        self.warning.add_css_class("warning")
+        self.append(self.heading)
+        self.append(self.subheading)
+        self.append(self.warning)
+
+        grid = Gtk.Grid(column_spacing=12, row_spacing=8)
+        self.append(grid)
+        self.name = Gtk.Entry(hexpand=True)
+        self.proton = Gtk.DropDown(enable_search=True, hexpand=True)
+        self.proton.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+        self.proton_values: list[str | None] = []
+        self.releases = list_ge_releases(offline=True)
+        self.installed = find_installed_protons()
+        self._fill_proton(None)
+        self.exe = Gtk.Entry(placeholder_text="from goggame-*.info")
+        self.args_override = Gtk.CheckButton(label="Override")
+        self.args = Gtk.Entry(hexpand=True, placeholder_text="no arguments", sensitive=False)
+        self.args_override.connect("toggled", lambda b: self.args.set_sensitive(b.get_active()))
+        args_box = Gtk.Box(spacing=8)
+        args_box.append(self.args_override)
+        args_box.append(self.args)
+        self.compression = Gtk.DropDown.new_from_strings(COMPRESSION)
+        self.compression.set_halign(Gtk.Align.START)
+        self.launch_script = Gtk.CheckButton(
+            label="Create a launch script",
+            tooltip_text="Writes <Game>.sh next to the image, to start it from anywhere")
+        self.batocera = Gtk.CheckButton(
+            label="Create a Batocera launch script",
+            tooltip_text="Writes batocera/<Game>.sh and its .sh.keys (Hotkey + Start quits). Copy them with the "
+                         "image to /userdata/roms/ports/ and the game appears under Ports")
+        scripts_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        scripts_box.append(self.launch_script)
+        scripts_box.append(self.batocera)
+        self.platform = Gtk.DropDown.new_from_strings(["As installed", "Windows", "Linux"])
+        self.platform.set_halign(Gtk.Align.START)
+        self.platform.connect("notify::selected", lambda *_: self._platform_changed())
+        self.platform_hint = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+        self.platform_hint.add_css_class("dim-label")
+        platform_box = Gtk.Box(spacing=12)
+        platform_box.append(self.platform)
+        platform_box.append(self.platform_hint)
+
+        rows = [
+            ("Output name", self.name, "File name of the image, without .flatimage"),
+            ("Build", platform_box, "Steam games: which platform's build to package"),
+            ("Proton", self.proton, "GE-Proton release to download, or a Proton already installed on this machine"),
+            ("Executable", self.exe, "Game exe relative to the install folder"),
+            ("Arguments", args_box, "Replace the launch arguments from goggame-*.info"),
+            ("Compression", self.compression, "DwarFS level for the game layer: lower builds faster, higher is smaller"),
+            ("Launch scripts", scripts_box, None),
+        ]
+        self.row_labels: dict[Gtk.Widget, Gtk.Label] = {}
+        for i, (label, widget, tip) in enumerate(rows):
+            lbl = Gtk.Label(label=label, xalign=1)
+            lbl.add_css_class("dim-label")
+            grid.attach(lbl, 0, i, 1, 1)
+            grid.attach(widget, 1, i, 1, 1)
+            self.row_labels[widget] = lbl
+            if tip:
+                widget.set_tooltip_text(tip)
+        self.platform_row = platform_box
+
+        self.append(self._section("DLC"))
+        self.dlc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.append(self.dlc_box)
+
+        advanced = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=6)
+        advanced.append(self._section("Permissions"))
+        perms = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4,
+                            column_spacing=8, row_spacing=2, homogeneous=True)
+        self.perm_checks = {p: Gtk.CheckButton(label=p) for p in ALL_PERMS}
+        for check in self.perm_checks.values():
+            perms.append(check)
+        advanced.append(perms)
+        self.append(Gtk.Expander(label="Advanced", child=advanced, margin_top=6))
+
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END, margin_top=8)
+        self.revert_btn = Gtk.Button(label="Revert")
+        self.save_btn = Gtk.Button(label="Save")
+        self.save_btn.add_css_class("suggested-action")
+        self.revert_btn.connect("clicked", lambda _b: self.src and self.show_game(self.src))
+        self.save_btn.connect("clicked", lambda _b: self.save())
+        buttons.append(self.revert_btn)
+        buttons.append(self.save_btn)
+        self.append(buttons)
+        self.dlc_checks: dict[str, Gtk.CheckButton] = {}
+        self.set_sensitive(False)
+
+    def _has_platform_choice(self) -> bool:
+        return isinstance(self.src, SteamSource) or (self.src is not None and len(self.src.platforms) > 1)
+
+    def _chosen_platform(self) -> str | None:
+        if not self._has_platform_choice():
+            return None
+        return [None, "windows", "linux"][self.platform.get_selected()]
+
+    def _platform_changed(self) -> None:
+        src = self.src
+        steam = isinstance(src, SteamSource)
+        if src is None:
+            effective = "windows"
+        else:
+            default = src.game.platform if steam else src.platforms[0]
+            effective = self._chosen_platform() or default
+        native = effective == "linux"
+        self.proton.set_sensitive(not native)
+        self.proton.set_tooltip_text("Linux build: Proton isn't used" if native else
+                                     "GE-Proton release to download, or a Proton already installed on this machine")
+        if steam and effective != src.game.platform:
+            self.platform_hint.set_label(f"Steam installed the {src.game.platform.title()} build: the "
+                                         f"{effective.title()} files will be downloaded from Steam with your account "
+                                         "(QR code sign-in the first time)")
+        else:
+            self.platform_hint.set_label("")
+
+    def _fill_proton(self, selected: str | None) -> None:
+        """(Re)build the Proton choices and select `selected` (a tag, a path, or None = latest)."""
+        downloaded = set(cached_ge_versions())
+        choices: list[tuple[str, str | None]] = [("Latest GE-Proton", None)]
+        choices += [(f"{p.name}   · installed, {p.source}", str(p.path)) for p in self.installed]
+        choices += [(f"{t}   · downloaded", t) for t in sorted(downloaded, reverse=True) if t not in self.releases]
+        choices += [(f"{t}   · downloaded" if t in downloaded else t, t) for t in self.releases]
+        if selected not in [v for _, v in choices]:
+            choices.insert(1, (f"{selected}   · saved", selected))
+        self.proton_values = [v for _, v in choices]
+        self.proton.set_model(Gtk.StringList.new([label for label, _ in choices]))
+        self.proton.set_selected(self.proton_values.index(selected))
+
+    def set_releases(self, releases: list[str]) -> bool:
+        if releases and releases != self.releases:
+            current = self.proton_values[self.proton.get_selected()] if self.proton_values else None
+            self.releases = releases
+            self._fill_proton(current)
+        return False
+
+    @staticmethod
+    def _section(text: str) -> Gtk.Label:
+        lbl = Gtk.Label(label=text, xalign=0, margin_top=6)
+        lbl.add_css_class("heading")
+        return lbl
+
+    def show_game(self, src: GameSource | SteamSource) -> None:
+        s = GameSettings.load(src.root)
+        if not isinstance(src, SteamSource) and s.platform in src.platforms and s.platform != src.platform:
+            src = discover(src.root, src.id, s.platform)  # show that build's installers and DLC
+        self.src = src
+        self.loaded = s
+        self.set_sensitive(True)
+        self.heading.set_label(src.display_name)
+        if isinstance(src, SteamSource):
+            g = src.game
+            kind = "native Linux build (runs without Proton)" if g.platform == "linux" else "Windows build"
+            self.subheading.set_label(f"{g.install_dir}\nSteam app {g.appid} · {g.source} · build {g.buildid} · "
+                                      f"{src.size / 2**30:.1f} GiB · {kind}")
+            self.warning.set_label("⚠ Ships Steam's API: this game may refuse to start without the Steam client. "
+                                   "Only DRM-free Steam games are expected to work as standalone images.")
+            self.warning.set_visible(g.uses_steam_api)
+        else:
+            kind = "Linux installer (runs natively)" if src.platform == "linux" else "Windows installer"
+            self.subheading.set_label(f"{src.root}\nv{src.version} · {len(src.dlcs)} DLC · "
+                                      f"{src.size / 2**30:.1f} GiB of installers · {kind}")
+            self.warning.set_visible(False)
+
+        self.name.set_text(s.name or "")
+        self.name.set_placeholder_text(src.id)
+        self.exe.set_placeholder_text("auto-detected" if isinstance(src, SteamSource) else "from goggame-*.info")
+        steam = isinstance(src, SteamSource)
+        choice = self._has_platform_choice()
+        self.platform_row.set_visible(choice)
+        self.row_labels[self.platform_row].set_visible(choice)
+        if choice:
+            first = (f"As installed ({src.game.platform.title()})" if steam
+                     else f"Default ({src.platforms[0].title()})")
+            self.platform.set_model(Gtk.StringList.new([first, "Windows", "Linux"]))
+            self.platform.set_selected({None: 0, "windows": 1, "linux": 2}.get(s.platform, 0))
+        self._platform_changed()
+        self._fill_proton(s.proton)
+        self.exe.set_text(s.exe or "")
+        self.args_override.set_active(s.args is not None)
+        self.args.set_text(s.args or "")
+        self.compression.set_selected(0 if s.compression_level is None else s.compression_level + 1)
+        self.launch_script.set_active(s.launch_script)
+        self.batocera.set_active(s.batocera)
+        for p, check in self.perm_checks.items():
+            check.set_active(p in s.perms)
+
+        while (child := self.dlc_box.get_first_child()) is not None:
+            self.dlc_box.remove(child)
+        self.dlc_checks = {}
+        for d in src.dlcs:
+            check = Gtk.CheckButton(label=f"{d.name.title()}  (v{d.version or '?'})",
+                                    active=s.dlc and d.exe.name not in s.exclude_dlc,
+                                    tooltip_text=d.exe.name)
+            self.dlc_checks[d.exe.name] = check
+            self.dlc_box.append(check)
+        if not src.dlcs:
+            text = ("DLC installed through Steam is already part of the game folder"
+                    if isinstance(src, SteamSource) else "No DLC installers in dlc/")
+            none = Gtk.Label(label=text, xalign=0)
+            none.add_css_class("dim-label")
+            self.dlc_box.append(none)
+
+    def current(self) -> GameSettings | None:
+        if self.src is None:
+            return None
+        level = self.compression.get_selected()
+        excluded = [name for name, c in self.dlc_checks.items() if not c.get_active()]
+        all_off = bool(self.dlc_checks) and len(excluded) == len(self.dlc_checks)
+        return GameSettings(
+            name=self.name.get_text().strip() or None,
+            proton=self.proton_values[self.proton.get_selected()] if self.proton_values else None,
+            exe=self.exe.get_text().strip() or None,
+            args=self.args.get_text().strip() if self.args_override.get_active() else None,
+            compression_level=None if level == 0 else level - 1,
+            perms=[p for p, c in self.perm_checks.items() if c.get_active()],
+            dlc=not all_off,
+            exclude_dlc=[] if all_off else excluded,
+            platform=self._chosen_platform(),
+            launch_script=self.launch_script.get_active(),
+            batocera=self.batocera.get_active(),
+        )
+
+    def save(self, only_if_changed: bool = False) -> None:
+        s = self.current()
+        if s is None or (only_if_changed and s == self.loaded):
+            return
+        # Don't litter folders with files that just restate the defaults.
+        if s == GameSettings() and not GameSettings.path(self.src.root).exists():
+            return
+        s.save(self.src.root)
+        self.loaded = s
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app: Gtk.Application, root: Path):
+        super().__init__(application=app, title="GOG FlatImage Builder", default_width=1100, default_height=900)
+        self.root = root.resolve()
+        self.proc: subprocess.Popen | None = None
+        self.queue: list[GameRow] = []
+        self.results: dict[Path, str] = {}  # last non-success outcome per game folder
+        self.replace: dict[Path, bool] = {}  # per game folder, for queued games whose image already exists
+        self.steam_games: list | None = None  # None until "Detect Steam games" is clicked
+        self._qr_lines: list[str] | None = None  # collecting a DepotDownloader QR code
+        self._qr_window: Gtk.Window | None = None
+        self._qr_label: Gtk.Label | None = None
+        self.current_row: GameRow | None = None
+        self.keep_work = Gtk.CheckButton(label="Keep work dir")
+        self.reinstall = Gtk.CheckButton(label="Reinstall")
+
+        header = Gtk.HeaderBar()
+        self.folder_btn = Gtk.Button(tooltip_text="Choose the installers folder")
+        self.folder_btn.connect("clicked", self.on_choose_folder)
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Rescan installers")
+        refresh.connect("clicked", lambda _b: self.load_games())
+        self.steam_btn = Gtk.Button(label="Detect Steam games",
+                                    tooltip_text="Find games installed by Steam (native, Flatpak or Snap Steam)")
+        self.steam_btn.connect("clicked", self.on_detect_steam)
+        header.pack_start(self.folder_btn)
+        header.pack_start(refresh)
+        header.pack_end(self.steam_btn)
+        self.set_titlebar(header)
+
+        self.games = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        self.games.connect("row-selected", self.on_row_selected)
+        games_scroll = Gtk.ScrolledWindow(child=self.games, width_request=260)
+        self.options = OptionsPanel()
+        options_scroll = Gtk.ScrolledWindow(child=self.options, hexpand=True)
+        top = Gtk.Paned(start_child=games_scroll, end_child=options_scroll, position=280,
+                        shrink_start_child=False)
+
+        self.log_view = Gtk.TextView(editable=False, monospace=True, cursor_visible=False,
+                                     wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=8, top_margin=6)
+        self.log_scroll = Gtk.ScrolledWindow(child=self.log_view, vexpand=True)
+
+        bar = Gtk.Box(spacing=8, margin_top=6, margin_bottom=6, margin_start=8, margin_end=8)
+        self.status = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+        self.build_btn = Gtk.Button(label="Build selected")
+        self.build_btn.add_css_class("suggested-action")
+        self.build_btn.connect("clicked", lambda _b: self.start_builds(checked=False))
+        self.build_checked_btn = Gtk.Button(label="Build checked")
+        self.build_checked_btn.connect("clicked", lambda _b: self.start_builds(checked=True))
+        self.stop_btn = Gtk.Button(label="Stop", sensitive=False)
+        self.stop_btn.add_css_class("destructive-action")
+        self.stop_btn.connect("clicked", lambda _b: self.stop())
+        for w in (self.status, self.keep_work, self.reinstall, self.stop_btn, self.build_checked_btn, self.build_btn):
+            bar.append(w)
+
+        bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        bottom.append(bar)
+        bottom.append(self.log_scroll)
+        self.set_child(Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, start_child=top,
+                                 end_child=bottom, position=640))
+        self.connect("close-request", self.on_close)
+        self.load_games()
+        # Refresh the GE-Proton release list from GitHub without blocking the window.
+        threading.Thread(target=lambda: GLib.idle_add(self.options.set_releases, list_ge_releases()),
+                         daemon=True).start()
+
+    # -- paths -----------------------------------------------------------------
+
+    @property
+    def project_dir(self) -> Path:
+        return self.root.parent
+
+    @property
+    def output_dir(self) -> Path:
+        return self.project_dir / "dist"
+
+    @property
+    def work_dir(self) -> Path:
+        return self.project_dir / "build"
+
+    def image_path(self, row: GameRow) -> Path:
+        s = GameSettings.load(row.src.root)
+        return self.output_dir / f"{s.name or row.src.id}.flatimage"
+
+    # -- game list -------------------------------------------------------------
+
+    def load_games(self) -> None:
+        self.options.save(only_if_changed=True)
+        self.folder_btn.set_label(f"📁 {self.root}")
+        while (row := self.games.get_row_at_index(0)) is not None:
+            self.games.remove(row)
+        self.current_row = None
+        found = 0
+        if self.root.is_dir():
+            for folder in sorted(p for p in self.root.iterdir() if is_game_folder(p)):
+                try:
+                    self.games.append(GameRow(discover(folder)))
+                    found += 1
+                except BuildError as e:
+                    self.log(f"skipping {folder.name}: {e}\n")
+        for game in self.steam_games or []:
+            self.games.append(GameRow(steam_source(game, self.root)))
+            found += 1
+        self.refresh_statuses()
+        self.status.set_label(f"{found} game(s) in {self.root} → images go to {self.output_dir}")
+        if first := self.games.get_row_at_index(0):
+            self.games.select_row(first)
+
+    def on_detect_steam(self, btn: Gtk.Button) -> None:
+        btn.set_sensitive(False)
+        btn.set_label("Scanning…")
+
+        def scan() -> None:
+            try:
+                games, error = find_steam_games(), None
+            except Exception as e:  # noqa: BLE001 - a broken Steam library shouldn't break the UI
+                games, error = [], e
+            GLib.idle_add(self._steam_detected, games, error)
+
+        threading.Thread(target=scan, daemon=True).start()
+
+    def _steam_detected(self, games: list, error: Exception | None) -> bool:
+        self.steam_btn.set_sensitive(True)
+        self.steam_btn.set_label("Detect Steam games")
+        if error:
+            self.log(f"could not read Steam libraries: {error}\n")
+        self.steam_games = games
+        selected = self.current_row.src.id if self.current_row else None
+        self.load_games()
+        for row in self.rows():  # keep the selection across the reload
+            if row.src.id == selected:
+                self.games.select_row(row)
+        needs = sum(g.uses_steam_api for g in games)
+        self.status.set_label(f"Found {len(games)} Steam game(s)"
+                              + (f", {needs} may need the Steam client" if needs else "") if games
+                              else "No installed Steam games found")
+        return False
+
+    def rows(self) -> list[GameRow]:
+        rows, i = [], 0
+        while (row := self.games.get_row_at_index(i)) is not None:
+            rows.append(row)
+            i += 1
+        return rows
+
+    def refresh_statuses(self) -> None:
+        for row in self.rows():
+            if row in self.queue:
+                continue
+            img = self.image_path(row)
+            if row.src.root in self.results:
+                row.status.set_label(self.results[row.src.root])
+            else:
+                row.status.set_label(f"built {img.stat().st_size / 2**30:.1f} GiB" if img.exists() else "")
+
+    def on_row_selected(self, _box, row: GameRow | None) -> None:
+        self.options.save(only_if_changed=True)
+        self.current_row = row
+        if row is not None:
+            self.options.show_game(row.src)
+        self.refresh_statuses()
+
+    def on_choose_folder(self, _btn) -> None:
+        dialog = Gtk.FileDialog(title="Installers folder", initial_folder=Gio.File.new_for_path(str(self.root)))
+
+        def done(d, result):
+            try:
+                folder = d.select_folder_finish(result)
+            except GLib.Error:
+                return  # cancelled
+            self.root = Path(folder.get_path())
+            self.load_games()
+
+        dialog.select_folder(self, None, done)
+
+    # -- building --------------------------------------------------------------
+
+    def start_builds(self, checked: bool) -> None:
+        self.options.save(only_if_changed=True)
+        rows = [r for r in self.rows() if r.check.get_active()] if checked else [self.current_row]
+        rows = [r for r in rows if r is not None and r not in self.queue]
+        if not rows:
+            self.status.set_label("Nothing to build: check some games first" if checked else "Select a game")
+            return
+        existing = [r for r in rows if self.image_path(r).exists()]
+        if not existing:
+            self._enqueue(rows)
+            return
+        names = "\n".join(f"• {self.image_path(r).name}" for r in existing)
+        dialog = Gtk.AlertDialog(
+            message="Replace the existing image?" if len(existing) == 1 else "Replace the existing images?",
+            detail=f"{names}\n\nKeeping skips the build and only writes the launch scripts that are turned on.",
+            buttons=["Cancel", "Keep", "Replace"], cancel_button=0, default_button=2, modal=True)
+
+        def done(d, result):
+            try:
+                choice = d.choose_finish(result)
+            except GLib.Error:
+                choice = 0
+            if choice == 0:
+                self.status.set_label("Build cancelled")
+                return
+            for r in existing:
+                self.replace[r.src.root] = choice == 2
+            self._enqueue(rows)
+
+        dialog.choose(self, None, done)
+
+    def _enqueue(self, rows: list[GameRow]) -> None:
+        rows = [r for r in rows if r not in self.queue]
+        for r in rows:
+            r.status.set_label("queued")
+        self.queue.extend(rows)
+        if self.proc is None and self.queue:
+            self.run_next()
+
+    def run_next(self) -> None:
+        if not self.queue:
+            self.proc = None
+            self.stop_btn.set_sensitive(False)
+            self.refresh_statuses()
+            return
+        row = self.queue[0]
+        source = f"steam:{row.src.game.appid}" if isinstance(row.src, SteamSource) else str(row.src.root)
+        cmd = [sys.executable, "-m", "gog_flatimage", "build", source, "--installers", str(self.root),
+               "--output", str(self.output_dir), "--work-dir", str(self.work_dir)]
+        if self.keep_work.get_active():
+            cmd.append("--keep-work")
+        if self.reinstall.get_active():
+            cmd.append("--reinstall")
+        replace = self.replace.pop(row.src.root, None)
+        if replace is not None:
+            cmd.append("--replace" if replace else "--no-replace")
+        pkg_parent = str(Path(__file__).resolve().parent.parent)
+        env = dict(os.environ, PYTHONUNBUFFERED="1",
+                   PYTHONPATH=os.pathsep.join(filter(None, [pkg_parent, os.environ.get("PYTHONPATH")])))
+        self.log(f"\n━━ Building {row.src.id} ━━\n$ {' '.join(cmd)}\n")
+        row.status.set_label("building…")
+        self.status.set_label(f"Building {row.src.id} ({len(self.queue) - 1} more queued)")
+        self.stop_btn.set_sensitive(True)
+        # New session so Stop can take down the whole tree (FlatImage, Proton, installers).
+        self.proc = subprocess.Popen(cmd, cwd=self.project_dir, env=env, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, errors="replace",
+                                     start_new_session=True)
+        threading.Thread(target=self._pump, args=(self.proc, row), daemon=True).start()
+
+    def _pump(self, proc: subprocess.Popen, row: GameRow) -> None:
+        for line in proc.stdout:
+            if not line.startswith("I::"):  # FlatImage's chatty info lines
+                GLib.idle_add(self.log, line)
+        rc = proc.wait()
+        GLib.idle_add(self.on_build_done, row, rc)
+
+    def on_build_done(self, row: GameRow, rc: int) -> bool:
+        self._close_qr()
+        if self.queue and self.queue[0] is row:
+            self.queue.pop(0)
+        if rc == 0:
+            self.results.pop(row.src.root, None)
+            self.log(f"✔ {row.src.id}: {self.image_path(row)}\n")
+        else:
+            self.results[row.src.root] = "stopped" if rc < 0 else "failed"
+            self.log(f"✘ {row.src.id} exited with {rc}\n")
+        self.status.set_label(f"{row.src.id}: {'done' if rc == 0 else 'failed'}")
+        self.run_next()
+        return False
+
+    def stop(self) -> None:
+        for r in self.queue[1:]:
+            r.status.set_label("")
+        self.queue = self.queue[:1]
+        if self.proc and self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+    def on_close(self, _win) -> bool:
+        self.options.save(only_if_changed=True)
+        self.stop()
+        return False
+
+    # -- log -------------------------------------------------------------------
+
+    def _watch_qr(self, line: str) -> None:
+        """Show DepotDownloader's sign-in QR code in its own window (it's too tall for the log)."""
+        if "sign in with this QR code" in line:
+            self._qr_lines = []
+            return
+        if "Success! Next time you can login" in line or "Logged in" in line:
+            self._close_qr()
+            return
+        if self._qr_lines is None:
+            return
+        self._qr_lines.append(line.rstrip("\n"))
+        drawn = [i for i, l in enumerate(self._qr_lines) if l.strip()]
+        # The code is complete once it's followed by a few blank lines.
+        if drawn and len(self._qr_lines) - 1 - drawn[-1] >= 3:
+            self._show_qr("\n".join(self._qr_lines[drawn[0]:drawn[-1] + 1]))
+            self._qr_lines = None
+
+    def _show_qr(self, code: str) -> None:
+        if self._qr_window is None:
+            self._qr_window = Gtk.Window(title="Sign in to Steam", transient_for=self, resizable=False)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=12, margin_bottom=12,
+                          margin_start=12, margin_end=12)
+            hint = Gtk.Label(label="Open the Steam app on your phone → Steam Guard → Scan a QR code.\n"
+                                   "This is needed once to download a game's files with your account.",
+                             wrap=True)
+            self._qr_label = Gtk.Label()
+            box.append(hint)
+            box.append(self._qr_label)
+            self._qr_window.set_child(box)
+            self._qr_window.connect("close-request", lambda w: (setattr(self, "_qr_window", None), False)[1])
+        self._qr_label.set_markup(f'<span font_family="monospace" size="x-small" line_height="0.8">'
+                                  f"{GLib.markup_escape_text(code)}</span>")
+        self._qr_window.present()
+
+    def _close_qr(self) -> None:
+        self._qr_lines = None
+        if self._qr_window is not None:
+            self._qr_window.close()
+            self._qr_window = None
+
+    def log(self, text: str) -> bool:
+        self._watch_qr(text)
+        buf = self.log_view.get_buffer()
+        buf.insert(buf.get_end_iter(), text)
+        if buf.get_line_count() > LOG_MAX_LINES:
+            buf.delete(buf.get_start_iter(), buf.get_iter_at_line(buf.get_line_count() - LOG_MAX_LINES)[1])
+        adj = self.log_scroll.get_vadjustment()
+        if adj.get_value() + adj.get_page_size() >= adj.get_upper() - 50:
+            GLib.idle_add(lambda: adj.set_value(adj.get_upper()) and False)
+        return False
+
+
+def run(root: Path) -> int:
+    app = Gtk.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app.connect("activate", lambda a: Window(a, root).present())
+    return app.run([sys.argv[0]])

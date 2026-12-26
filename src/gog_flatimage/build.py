@@ -1,0 +1,308 @@
+"""Install a GOG game with Proton inside a FlatImage and commit it into one file."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import shutil
+import subprocess
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import Path
+
+from .discover import GameSource, discover
+from .launch_script import write_batocera_script, write_launch_script
+from .gog_linux import extract_game
+from .flatimage import ALL_PERMS, DEFAULT_DISTRO, DEFAULT_VERSION, FlatImage
+from .gameinfo import GameInfo, guess_linux_exe, read_game_info
+from .proton import ensure_proton, lookup_umu_id, proton_version
+from .runtime import PROTON_PATH, ensure_runtime
+from .steam import SteamSource
+from .util import BuildError, copy_file, force_rmtree, log, run
+
+# Container layout
+GOG_ROOT = "/opt/gog"
+COMPAT = f"{GOG_ROOT}/compat"
+LINUX_GAMES = f"{GOG_ROOT}/linux"  # native Linux builds: run directly, no Wine prefix
+GAMES_WIN = r"C:\Games"
+LAUNCHER = "/usr/local/bin/gog-launch"
+# Not under /mnt, /media or $HOME: the media/home permissions mount the host's over those.
+INSTALLERS_MNT = "/opt/gog-installers"
+
+# Games get full host access unless a game's settings narrow it down.
+DEFAULT_PERMS = list(ALL_PERMS)
+
+INNO_SILENT = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/NOICONS"]
+
+
+@dataclass
+class BuildOptions:
+    output_dir: Path
+    work_dir: Path
+    proton: str | None = None
+    fim_version: str = DEFAULT_VERSION
+    distro: str = DEFAULT_DISTRO
+    compression_level: int | None = None
+    perms: list[str] = field(default_factory=lambda: list(DEFAULT_PERMS))
+    include_dlc: bool = True
+    exclude_dlc: list[str] = field(default_factory=list)  # DLC installer file names to skip
+    platform: str | None = None  # Steam games: "windows" / "linux" (default: the installed build)
+    launch_script: bool = False  # also write a plain <Game>.sh next to the image
+    batocera: bool = False  # also write dist/batocera/<Game>.sh + .sh.keys for Batocera's Ports
+    exe: str | None = None
+    args: list[str] | None = None
+    name: str | None = None
+    keep_work: bool = False
+    reinstall: bool = False
+    rebuild_runtime: bool = False
+    replace: bool = True  # False: keep an existing image in output_dir and only (re)write the launch scripts
+
+
+def selected_dlcs(src: GameSource | SteamSource, opts: BuildOptions) -> list:
+    if not opts.include_dlc or isinstance(src, SteamSource):
+        return []
+    return [d for d in src.dlcs if d.exe.name not in opts.exclude_dlc]
+
+
+def container_env(umu_id: str, store: str = "gog") -> dict[str, str]:
+    return {
+        # Stable, writable home inside the image (shader caches, fontconfig, ...).
+        "HOME": f"{GOG_ROOT}/home",
+        "STEAM_COMPAT_DATA_PATH": COMPAT,
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH": COMPAT,
+        "WINEPREFIX": f"{COMPAT}/pfx",
+        # UMU_ID puts GE-Proton in no-Steam mode and selects protonfixes for the game.
+        "UMU_ID": umu_id,
+        "STORE": store,
+        # Never write .desktop files / file associations to the host.
+        "WINEDLLOVERRIDES": "winemenubuilder.exe=d",
+    }
+
+
+def _host(img: FlatImage, container_path: str) -> Path:
+    """Where a container path lives in the uncommitted overlay, seen from the host."""
+    return img.upper / container_path.lstrip("/")
+
+
+def _write_host(img: FlatImage, container_path: str, data: bytes, mode: int = 0o644) -> None:
+    """Drop a file straight into the overlay (parents may only exist in lower layers)."""
+    path = _host(img, container_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    path.chmod(mode)
+
+
+def _prepare(img: FlatImage, opts: BuildOptions, umu_id: str, store: str) -> None:
+    img.set_perms(opts.perms)
+    img.set_env(container_env(umu_id, store))
+    img.clear_binds()
+    # First container run creates the overlay; then drop the launcher in from the host.
+    img.exec("mkdir", "-p", f"{GOG_ROOT}/home", COMPAT)
+    _write_host(img, LAUNCHER, resources.files("gog_flatimage").joinpath("data/gog-launch").read_bytes(), 0o755)
+
+
+def game_dir_in_image(src: GameSource | SteamSource) -> str:
+    if src.effective_platform == "linux":
+        return f"{LINUX_GAMES}/{src.id}"
+    return f"{COMPAT}/pfx/drive_c/Games/{src.id}"
+
+
+def install_steam(img: FlatImage, src: SteamSource, opts: BuildOptions, runtime: Path) -> None:
+    """Copy a Steam game into the image (into a fresh prefix if it's a Windows build).
+
+    The files come from Steam's install folder, or, when the other platform's build is
+    wanted, are downloaded with DepotDownloader first.
+    """
+    content = src.game.install_dir
+    if src.needs_download:
+        from .steam_depot import download_depot
+        content = download_depot(src.game.appid, src.effective_platform, runtime)
+    _prepare(img, opts, src.game.appid, "steam")
+    if src.effective_platform == "windows":
+        log.info("Creating the Wine prefix")
+        img.exec(LAUNCHER, "--proton", "wineboot", "-u")
+    dest = _host(img, game_dir_in_image(src))
+    log.info("Copying the %s build of %s from %s", src.effective_platform, src.game.name, content)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # --reflink: instant and space-free on btrfs/xfs; a normal copy elsewhere. Never hardlinks:
+    # anything the build writes must not leak back into Steam's copy.
+    run(["cp", "-a", "--reflink=auto", f"{content}/.", dest])
+    force_rmtree(dest / ".DepotDownloader")  # DepotDownloader's bookkeeping, not game files
+
+
+def install_gog_linux(img: FlatImage, src: GameSource, opts: BuildOptions) -> None:
+    """Extract GOG Linux installers (base game, then DLC) straight into the image."""
+    _prepare(img, opts, "umu-default", "gog")
+    dest = _host(img, game_dir_in_image(src))
+    installers = [src.base, *selected_dlcs(src, opts)]
+    for n, inst in enumerate(installers, 1):
+        log.info("[%d/%d] Extracting %s", n, len(installers), inst.exe.name)
+        extract_game(inst.exe, dest)
+
+
+def install(img: FlatImage, src: GameSource, opts: BuildOptions, logs: Path) -> None:
+    if src.platform == "linux":
+        return install_gog_linux(img, src, opts)
+    _prepare(img, opts, "umu-default", "gog")
+    img.bind("ro", src.root, INSTALLERS_MNT)
+
+    installers = [src.base, *selected_dlcs(src, opts)]
+    drive_c = _host(img, f"{COMPAT}/pfx/drive_c")
+    for n, inst in enumerate(installers, 1):
+        rel = inst.exe.relative_to(src.root).as_posix()
+        log.info("[%d/%d] Installing %s", n, len(installers), inst.exe.name)
+        win_log = f"gog-install-{n}.log"
+        rc = img.exec(LAUNCHER, "--proton", f"{INSTALLERS_MNT}/{rel}", *INNO_SILENT,
+                      f"/DIR={GAMES_WIN}\\{src.id}", f"/LOG=C:\\{win_log}", check=False)
+        if (drive_c / win_log).exists():
+            shutil.move(drive_c / win_log, logs / f"{n:02d}-{inst.exe.stem}.log")
+        if rc != 0:
+            raise BuildError(f"{inst.exe.name} failed with exit code {rc}; see logs in {logs}")
+
+
+def clean_overlay(img: FlatImage) -> None:
+    """Drop build-time junk so it doesn't end up in the committed layer."""
+    for path in ("tmp", "run", "var/cache", "var/log", f"{GOG_ROOT}/home/.cache", INSTALLERS_MNT, "mnt/gog-installers",
+                 f"{COMPAT}/pfx/drive_c/users/steamuser/Temp", f"{COMPAT}/pfx/drive_c/windows/temp"):
+        force_rmtree(_host(img, path))
+
+
+def package(img: FlatImage, src: GameSource | SteamSource, opts: BuildOptions, proton_dir: Path) -> GameInfo:
+    game_dir_c = game_dir_in_image(src)
+    game_dir = _host(img, game_dir_c)
+    if not game_dir.is_dir() or not any(game_dir.iterdir()):
+        raise BuildError(f"installer produced no files in {game_dir}; rerun with --reinstall")
+
+    linux = src.effective_platform == "linux"
+    if linux and any(game_dir.glob("goggame-*.info")):
+        info = read_game_info(game_dir, src.display_name)  # GOG Linux builds ship the same launch metadata
+    elif linux:
+        exe = opts.exe or guess_linux_exe(game_dir)
+        if not exe:
+            raise BuildError(f"no Linux program found in {game_dir}; set the executable with --exe")
+        info = GameInfo(None, src.display_name, exe)
+    else:
+        info = read_game_info(game_dir, src.display_name)
+    if opts.exe:
+        info.exe, info.workdir = opts.exe, None
+    if opts.args is not None:
+        info.args = opts.args
+    log.info("Game: %s -> %s %s", info.name, info.exe, " ".join(info.args))
+
+    if isinstance(src, SteamSource):
+        # A numeric UMU_ID makes protonfixes use its Steam fixes for this app id.
+        umu_id, store = src.game.appid, "steam"
+    else:
+        umu_id, store = (lookup_umu_id(proton_dir, info.game_id) if info.game_id else None) or "umu-default", "gog"
+    _write_host(img, f"{GOG_ROOT}/game.json", json.dumps({
+        "id": src.id,
+        "name": info.name,
+        "gog_id": info.game_id,
+        "steam_appid": src.game.appid if isinstance(src, SteamSource) else None,
+        "platform": "linux" if linux else "windows",
+        "version": src.version,
+        "dlcs": [d.name for d in selected_dlcs(src, opts)],
+        "proton": proton_version(proton_dir),
+        "game_dir": game_dir_c,
+        "exe": info.exe,
+        "args": info.args,
+        "workdir": info.workdir,
+    }, indent=2).encode())
+
+
+    clean_overlay(img)
+    img.clear_binds()
+    img.set_env(container_env(umu_id, store))
+    img.set_perms(opts.perms)
+    img.set_boot(LAUNCHER)
+    img.commit(opts.compression_level)
+    return info
+
+
+def output_path(src: GameSource | SteamSource, opts: BuildOptions) -> Path:
+    return (opts.output_dir / f"{opts.name or src.id}.flatimage").resolve()
+
+
+def _image_name(image: Path, fallback: str) -> str:
+    """The game name recorded in a built image's game.json."""
+    try:
+        out = subprocess.run([image, "fim-exec", "cat", f"{GOG_ROOT}/game.json"], capture_output=True,
+                             text=True, timeout=120).stdout
+        return json.loads(out).get("name") or fallback
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as e:
+        log.debug("Could not read the game name from %s: %s", image.name, e)
+        return fallback
+
+
+def _write_scripts(out: Path, name: str, opts: BuildOptions) -> None:
+    if opts.launch_script:
+        write_launch_script(out, name)
+    if opts.batocera:
+        write_batocera_script(out, name)
+
+
+def build_game(src: GameSource | SteamSource, opts: BuildOptions) -> Path:
+    # One build per game at a time: two builds sharing build/<id>/ wreck each other's image.
+    opts.work_dir.mkdir(parents=True, exist_ok=True)
+    with open(opts.work_dir / f".{src.id}.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise BuildError(f"{src.id} is already being built by another process") from None
+        out = output_path(src, opts)
+        if out.exists() and not opts.replace:
+            log.info("Keeping the existing %s", out)
+            if not (opts.launch_script or opts.batocera):
+                log.info("No launch scripts are enabled, so there is nothing else to do")
+            else:
+                _write_scripts(out, _image_name(out, src.display_name), opts)
+            return out
+        return _build_locked(src, opts)
+
+
+def _build_locked(src: GameSource | SteamSource, opts: BuildOptions) -> Path:
+    if opts.platform:
+        if opts.platform not in ("windows", "linux"):
+            raise BuildError(f"platform must be windows or linux, not {opts.platform!r}")
+        if isinstance(src, SteamSource):
+            src = SteamSource(src.game, src.root, opts.platform)
+        elif opts.platform != src.platform:
+            src = discover(src.root, src.id, opts.platform)
+    flavor = f"{src.kind}-{src.effective_platform}"
+    proton_dir = ensure_proton(opts.proton)
+    runtime = ensure_runtime(proton_dir, opts.fim_version, opts.distro, opts.rebuild_runtime)
+
+    work = (opts.work_dir / src.id).resolve()
+    logs = work / "logs"
+    img = FlatImage(work / f"{src.id}.flatimage")
+    marker = work / ".installed"
+
+    # The marker records what was installed, so switching a Steam game's platform starts over.
+    if marker.exists() and img.path.exists() and marker.read_text() == flavor and not opts.reinstall:
+        log.info("Reusing the install from a previous run (pass --reinstall to start over)")
+    else:
+        force_rmtree(work)
+        logs.mkdir(parents=True)
+        copy_file(runtime, img.path)
+        img.path.chmod(0o755)
+        if isinstance(src, SteamSource):
+            install_steam(img, src, opts, runtime)
+        else:
+            install(img, src, opts, logs)
+        marker.write_text(flavor)
+
+    info = package(img, src, opts, proton_dir)
+
+    opts.output_dir.mkdir(parents=True, exist_ok=True)
+    out = output_path(src, opts)
+    if out.exists():
+        out.unlink()
+    shutil.move(img.path, out)
+    force_rmtree(img.data_dir)
+    if not opts.keep_work:
+        force_rmtree(work)
+    log.info("Built %s (%.1f GiB)", out, out.stat().st_size / 2**30)
+    _write_scripts(out, info.name, opts)
+    if isinstance(src, SteamSource) and src.game.uses_steam_api:
+        log.warning("%s ships Steam's API: it may refuse to start without the Steam client", src.game.name)
+    return out

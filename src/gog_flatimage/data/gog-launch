@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Boot command of gog-flatimage FlatImages: runs the bundled game with Proton.
+
+Usage (arguments after the image name are passed here):
+    ./Game.flatimage [game args...]     launch the game
+    ./Game.flatimage --proton CMD...    run CMD in the game's prefix (winecfg, regedit, cmd, setup.exe /VERYSILENT ...)
+                                        (Windows games only; native Linux games run without Proton)
+    ./Game.flatimage --info             show the launch configuration
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+PROTON = "/opt/proton/proton"
+WINESERVER = "/opt/proton/files/bin/wineserver"
+CONFIG = "/opt/gog/game.json"
+
+
+def proton(verb: str, args: list[str]) -> int:
+    rc = subprocess.call([sys.executable, PROTON, verb, *args])
+    # Keep the container (and its mounts) alive until every Wine process has exited,
+    # e.g. when a launcher exe starts the real game and returns immediately.
+    subprocess.call([WINESERVER, "-w"])
+    return rc
+
+
+def main(argv: list[str]) -> int:
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if argv and argv[0] == "--proton":
+        if len(argv) < 2:
+            print("usage: --proton CMD [ARGS...]", file=sys.stderr)
+            return 2
+        return proton("run", argv[1:])
+
+    with open(CONFIG, encoding="utf-8") as f:
+        cfg = json.load(f)
+    if argv and argv[0] == "--info":
+        print(json.dumps(cfg, indent=2))
+        return 0
+
+    exe = os.path.join(cfg["game_dir"], cfg["exe"])
+    os.chdir(os.path.join(cfg["game_dir"], cfg["workdir"]) if cfg.get("workdir") else os.path.dirname(exe))
+    if cfg.get("platform") == "linux":
+        # Native build: run it directly. Wait for it (not exec) so the image stays mounted.
+        return subprocess.call([exe, *cfg.get("args", []), *argv])
+    return proton("waitforexitandrun", [exe, *cfg.get("args", []), *argv])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

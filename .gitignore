@@ -1,0 +1,13 @@
+__pycache__/
+*.egg-info/
+.venv/
+
+# GOG installers are large and licensed per user
+installers/
+
+# build output
+build/
+dist/
+*.flatimage
+.*.flatimage.data/
+*.log

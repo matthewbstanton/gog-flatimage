@@ -1,0 +1,291 @@
+# gog-flatimage
+
+**It turns your install files into runnable games.**
+
+Point it at the GOG installers you already own, click **Build**, and get back
+one file per game. Double-click that file and the game starts. You don't need
+Wine, Proton, Lutris or launchers, and nothing gets installed on the machine
+that plays it. Copy the file to a USB stick, another PC, a Steam Deck or a
+Batocera box, and it still runs.
+
+![The builder with Hollow Knight selected: a list of games on the left, the game's options on the right, and Build buttons at the bottom](docs/screenshots/main.png)
+
+- **One file per game.** Everything the game needs is inside it: its own Linux userland, the game and, for Windows games, [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) with a Wine prefix that's already set up. It's a [FlatImage](https://github.com/flatimage/flatimage), so you run it like any program.
+- **Windows and Linux games.** GOG `setup_*.exe` installers run silently under Proton at build time. GOG Linux `.sh` installers are unpacked and run natively. Installed Steam games that are DRM-free work too.
+- **DLC included.** Put the DLC installers in a `dlc` folder and they're installed into the same image. Tick off any you don't want.
+- **Point and click.** The GTK app lists your games, remembers each game's options and builds a whole queue while you do something else. Everything it does also works from the command line.
+- **Ready for your launcher.** It can write a launch script for each game, or a Batocera script with controller mapping so the game appears under **Ports**.
+
+![Atari 50 selected: a Windows installer with 2 DLC, both ticked](docs/screenshots/atari50.png)
+
+## How it works
+
+| you have | it builds | which runs |
+|---|---|---|
+| GOG Windows installer (`setup_*.exe` + `.bin`) | an image with the game installed under Proton | with GE-Proton, inside the image |
+| GOG Linux installer (`*.sh`) | an image with the game unpacked | natively |
+| Steam game, Windows build | an image with the installed folder copied (or downloaded) | with GE-Proton, inside the image |
+| Steam game, Linux build | an image with the installed folder copied (or downloaded) | natively |
+
+```
+installers/Atari50/                     dist/Atari50.flatimage
+  setup_..._(69046).exe          ──►      Arch userland + GE-Proton
+  setup_..._(69046)-1.bin                 + Wine prefix with the game
+  dlc/setup_..._(84083).exe               and its DLC already installed
+```
+
+**Real numbers:** Atari 50 (an 11.5 GiB installer plus two DLC) becomes a 15.8 GiB
+image in about 6 minutes. Hollow Knight's Linux installer becomes a 1.8 GiB native image.
+
+Already built a game? Building it again asks before replacing the image. Choose
+**Keep** to leave the image alone and just add the launch scripts.
+
+![The "Replace the existing image?" dialog with Cancel, Keep and Replace buttons](docs/screenshots/replace.png)
+
+## Quick start
+
+1. **Add a game.** Make a folder for it in `installers/` and copy in the GOG
+   files: the setup `.exe` with all its `.bin` files, or the Linux `.sh`. DLC
+   installers go in a `dlc` folder inside it.
+2. **Open the UI.** Double-click `gog-flatimage-ui.sh` in the project folder
+   (choose "Run" if your file manager asks), or run
+   `~/source/gog-flatimage/gog-flatimage-ui.sh`. A GTK warning in the terminal is harmless.
+3. **Check the options (optional).** Click a game to see its options. The
+   defaults work for most games, and changes are remembered per game.
+4. **Build.** Click **Build selected** and watch the log. The first build also
+   downloads Proton and builds a runtime, which takes a few extra minutes.
+5. **Play.** Run `./dist/<Game>.flatimage`.
+
+From the command line, the same thing is:
+
+```sh
+cd ~/source/gog-flatimage
+PYTHONPATH=src python3 -m gog_flatimage build installers/Atari50
+./dist/Atari50.flatimage
+```
+
+`pip install -e .` installs a `gog-flatimage` command, so you can drop the
+`PYTHONPATH=src python3 -m gog_flatimage` prefix. The examples below use the
+short form.
+
+## Requirements
+
+**To build:**
+- Linux x86_64 with FUSE and unprivileged user namespaces (standard on Fedora, Arch, Ubuntu and SteamOS)
+- Python 3.10+, standard library only
+- Network access on the first build, for GE-Proton, the FlatImage base image and Arch packages
+- Free disk space of about 3× the game's size while building
+- **For the UI:** PyGObject with GTK 4 (`python3-gobject gtk4` on Fedora, `python-gobject gtk4` on Arch). If the Python you run doesn't have it (Homebrew and pip Pythons usually don't), the UI restarts itself with `/usr/bin/python3`.
+
+**To play:** FUSE and user namespaces. Everything else is inside the image.
+
+## Adding games
+
+### GOG (Windows or Linux)
+
+```
+installers/
+  <Game>/                       folder name = default output name
+    setup_<game>_<ver>_..._(<build>).exe        Windows installer
+    setup_<game>_<ver>_..._(<build>)-1.bin      ...and any number of .bin parts
+    <game>_<ver>_<build>.sh                     or a Linux installer
+    dlc/                        optional (dlcs/ and DLC/ also work)
+      setup_<dlc>_....exe / <dlc>_....sh
+    gog-flatimage.properties    optional, see "Per-game settings"
+```
+
+- **Windows installers** run silently under Proton (base game first, then each DLC) into a Wine prefix inside the image.
+- **Linux installers** aren't run. The game files are unpacked straight from the installer's embedded archive, keeping file permissions, and the game runs natively. The UI tags these games "Linux".
+- **Both kinds in one folder:** the UI tags it "Win + Linux" and offers a **Build** choice (`--platform windows|linux`). The default is Windows.
+- **Several installers at the top level:** the largest is the base game, and the others are installed after it like DLC.
+- **Launch target:** comes from the game's `goggame-<id>.info`, which GOG ships for both platforms.
+
+### Steam
+
+Click **Detect Steam games** in the UI, or run `gog-flatimage steam`. Every
+Steam library is read for native, Flatpak and Snap Steam, and Steam's own tools
+(Proton, runtimes) are skipped.
+
+- **Building:** select the game and click **Build selected**, or run `gog-flatimage build steam:<appid>`. `build-all --steam` includes them all.
+- **Packaging:** the installed game folder is copied into the image (a reflink on btrfs/XFS, so it's instant and takes no extra space). Images are named `<InstallFolder>-Steam` so they don't clash with a GOG copy.
+- **Windows or Linux:** the UI tags Linux builds "Steam · Linux". The **Build** choice (*As installed*, *Windows* or *Linux*; `--platform`) can package the build Steam *didn't* install, by downloading it with [DepotDownloader](https://github.com/SteamRE/DepotDownloader) from your own account (it only downloads games you own):
+  - **The first time**, a "Sign in to Steam" window shows a QR code to scan in the Steam mobile app (Steam Guard → Scan a QR code). No password is entered anywhere. After that a saved login token makes downloads silent.
+  - **Downloads** are cached in `~/.cache/gog-flatimage/steam/<appid>-<platform>/` and only fetch changes later.
+- **Launch target:** Steam's launch data isn't readable, so the program is guessed (Unity and Unreal layouts, then the largest top-level program). Set **Executable** and **Arguments** if the guess is wrong.
+- **Settings** for Steam games are stored in `installers/steam/<appid>/gog-flatimage.properties`.
+
+> **Only DRM-free Steam games work as standalone images.** Most Steam games
+> check for the Steam client at startup and quit or misbehave without it. For
+> example, the Steam copy of Atari 50 exits immediately, while the GOG copy
+> runs. Games that ship Steam's API (`steam_api.dll`, `steam_api64.dll` or
+> `libsteam_api.so`) are flagged "may need the Steam client". Some still run,
+> so it's a warning, not a block. This project doesn't include tools that bypass
+> Steam's ownership checks.
+
+## The UI
+
+```sh
+./gog-flatimage-ui.sh [installers/]      # works from any directory
+gog-flatimage ui [installers/]           # the same, if installed with pip
+```
+
+- **Game list:** every game folder, plus Steam games after **Detect Steam games**, each with its status ("built 1.8 GiB", "failed" or "stopped"). The folder button switches to another installers directory.
+- **Options:**
+  - Edit the output name, build platform, Proton version, exe and argument overrides, compression, DLC selection and launch scripts. Permissions are under **Advanced**, all on by default.
+  - Changes save to the game's settings file when you switch games or close the window; **Save** and **Revert** are also there.
+- **Building:** **Build selected** builds the highlighted game, and **Build checked** queues every ticked game. Builds run one at a time with live output. **Keep work dir** and **Reinstall** apply to that run only, and **Stop** cancels the current build and the queue. If a game's image is already in `dist/`, you're asked whether to **Replace** it or **Keep** it; keeping skips the build and only writes the launch scripts that are turned on.
+- **Output:** images go to `dist/` and work files to `build/`, both next to the installers folder.
+
+## Command line
+
+```sh
+gog-flatimage info installers/Atari50      # installers found, versions, sizes, skipped DLC
+gog-flatimage build installers/Atari50     # -> dist/Atari50.flatimage
+gog-flatimage build steam:1919470          # an installed Steam game (app id or name)
+gog-flatimage build-all [--steam]          # every game folder (and Steam game); keeps going past failures
+gog-flatimage steam                        # installed Steam games
+gog-flatimage proton [--all]               # installed Proton builds and GE-Proton releases
+gog-flatimage ui [installers/]
+```
+
+Build options. The ones marked *saved* can also come from the game's settings file, and flags win:
+
+| option | |
+|---|---|
+| `--name NAME` | output file name (default: folder name). *saved* |
+| `--platform windows\|linux` | which build to package, for GOG folders with both installers or Steam games. *saved* |
+| `--proton TAG\|PATH` | GE-Proton release such as `GE-Proton11-19`, or an installed Proton's path (default: latest). *saved* |
+| `--exe PATH`, `--args "..."` | launch program (relative to the install dir) and arguments; `--args ""` means none (default: from `goggame-*.info`). *saved* |
+| `--compression-level 0-9` | DwarFS level for the game layer; lower builds faster (default: 7). *saved* |
+| `--perms gpu,xorg,...` | FlatImage permissions (default: all). *saved* |
+| `--dlc` / `--no-dlc` | install the DLC in `dlc/` (default: yes). *saved* |
+| `--launch-script`, `--batocera` | also write launch scripts (default: no); see [Launch scripts](#launch-scripts). *saved* |
+| `--save` | write the merged options back to the settings file |
+| `-o DIR`, `--work-dir DIR` | output dir (default: `dist`) and scratch dir (default: `build`) |
+| `--keep-work` | keep `build/<Game>/` (installer logs) after a successful build |
+| `--reinstall` | reinstall even if a finished install from a failed earlier build exists |
+| `--replace`, `--no-replace` | when the image already exists: rebuild it, or keep it and only write the launch scripts (default: ask; replace when not run from a terminal) |
+| `--rebuild-runtime` | rebuild the cached runtime image |
+| `--flatimage-version`, `--distro` | FlatImage base release (default: `v2.0.1`) and distro (default: `arch`) |
+| `-v` | verbose output (prints every command) |
+
+`--name`, `--exe` and `--args` apply to `build` only. With `build-all` they come
+from each game's settings file.
+
+## Per-game settings
+
+Options are stored in `installers/<Game>/gog-flatimage.properties`, or
+`installers/steam/<appid>/` for Steam games. The UI writes the file only when
+you change something. You can also edit it by hand, or let `build --save`
+write it. Leave a key out to use its default. Comments go on their own line,
+starting with `#`:
+
+```properties
+name = Atari50
+proton = GE-Proton11-19
+# present but empty: launch with no arguments (DirectX mode for Atari 50)
+args =
+compression_level = 5
+exclude_dlc = setup_atari_50_the_first_console_war_1.05_gog_(84083).exe
+launch_script = true
+```
+
+| key | meaning |
+|---|---|
+| `name`, `proton`, `exe`, `compression_level` | as the flags above |
+| `args` | missing: GOG's arguments; present but empty: no arguments |
+| `platform` | `windows` or `linux` (default: Windows for GOG folders with both, as installed for Steam) |
+| `perms` | comma-separated subset of `audio dbus_system dbus_user dev gpu home input media network optical shm udev usb wayland xorg` (default: all) |
+| `dlc` | `false` skips all DLC |
+| `exclude_dlc` | comma-separated DLC installer file names to skip |
+| `launch_script`, `batocera` | `true` writes the launch scripts below |
+
+## Choosing Proton
+
+Windows games can each use a different Proton. The UI's **Proton** dropdown
+(type to search) and `gog-flatimage proton` offer:
+
+| choice | what happens |
+|---|---|
+| **Latest GE-Proton** (default) | the newest GE-Proton release is downloaded once and used |
+| a GE-Proton release, e.g. `GE-Proton11-17` | that release is downloaded once (checksum-verified); "downloaded" marks cached ones |
+| an installed Proton | used from its folder, with no download |
+
+- **Installed builds** are found in Steam's `compatibilitytools.d` and `steamapps/common` (native, Flatpak and Snap), the system-wide Steam folders, and Heroic's and Lutris's Proton folders (native and Flatpak). That covers ProtonUp-Qt and ProtonPlus installs.
+- **Valve's own builds** (such as "Proton - Experimental") are made for Steam's runtime, so GE-Proton is the safer choice.
+- **The chosen Proton is copied into the image,** so the playing machine doesn't need it.
+- **Pin a release** to keep games on one version. With "Latest", a new GE release triggers a one-off runtime rebuild.
+
+## Launch scripts
+
+Two optional checkboxes (off by default, saved per game) write small scripts
+next to the image:
+
+| option | writes | for |
+|---|---|---|
+| **Create a launch script** (`--launch-script`) | `dist/<Game>.sh` | any Linux desktop: starts the image beside it, from any folder |
+| **Create a Batocera launch script** (`--batocera`) | `dist/batocera/<Game>.sh` and `<Game>.sh.keys` | Batocera's **Ports** menu |
+
+To add launch scripts to an image you've already built, build it again and choose **Keep** (or pass `--no-replace`).
+
+The `.sh.keys` file is Batocera's controller mapping for that script: **Hotkey +
+Start** quits the game and returns to EmulationStation, like emulated games.
+
+**On Batocera:** copy `batocera/<Game>.sh`, its `.sh.keys` and the `.flatimage`
+into `/userdata/roms/ports/`, then use *Main menu → Game settings → Update
+gamelists*. The game appears under **Ports**.
+
+## Running the image
+
+```sh
+./Atari50.flatimage                    # play
+./Atari50.flatimage --proton winecfg   # run a program in the game's prefix (Windows games)
+./Atari50.flatimage --info             # show the launch configuration
+./Atari50.flatimage fim-help           # FlatImage's own commands
+```
+
+- **Saves and settings** go into `.Atari50.flatimage.data/` next to the image, along with anything else the game writes. Move that folder with the file, and delete it to reset the game.
+- **Rebuilding** to the same path keeps the `.data` folder. Saves carry over, but so does anything the old version changed in its prefix.
+- **Permissions** are stored in the binary and can be changed without rebuilding, for example `./Atari50.flatimage fim-perms set gpu,audio,xorg,wayland,input`.
+
+## How it works
+
+1. **Runtime image:** built once and cached in `~/.cache/gog-flatimage/runtime/`. It is the FlatImage Arch base, plus the graphics (Mesa, Vulkan for AMD and Intel), audio, X11 and video-decoding libraries games need, plus a layer with GE-Proton at `/opt/proton`. A new Proton version or package list makes a new runtime.
+2. **Install:** the runtime is copied to `build/<Game>/`, and then:
+   - **GOG Windows:** the installers run silently under Proton into the prefix at `/opt/gog/compat/pfx` (game in `C:\Games\<Game>`), from the installer folder mounted read-only at `/opt/gog-installers`.
+   - **GOG Linux:** the game is unpacked into `/opt/gog/linux/<Game>`.
+   - **Steam:** the game folder is copied into the prefix (Windows) or `/opt/gog/linux/` (Linux).
+3. **Package:**
+   - The launch program comes from `goggame-<id>.info` or a guess.
+   - The launcher `/usr/local/bin/gog-launch` becomes the boot command, with its configuration in `/opt/gog/game.json`. Windows games start through Proton, and Linux games run directly.
+   - GOG and Steam ids are passed to GE-Proton so its per-game fixes (protonfixes) apply.
+   - Temp files are removed, and `fim-layer commit binary` compresses everything into the file.
+
+Paths inside the container never change, so the prefix built at install time
+stays valid wherever the image runs. Cached downloads (`downloads/`, `proton/`,
+`runtime/`, `steam/`, `tools/`) live in `~/.cache/gog-flatimage/` and can be
+deleted at any time; they're fetched or rebuilt when needed.
+
+## Troubleshooting
+
+- **Installer failed:** each Windows installer writes an Inno Setup log to `build/<Game>/logs/`. Rerun with `-v` to see every command.
+- **Game won't start or misbehaves:**
+  - Run `PROTON_LOG=1 ./Game.flatimage` and read the terminal output.
+  - Unity games also write `Player.log` inside the `.data` folder.
+  - Try other launch arguments; for example Atari 50 defaults to `--gfx opengl`, and `--args ""` uses DirectX through DXVK.
+- **Packaging failed after a long install:** fix the problem and build again. The install is reused unless you pass `--reinstall`.
+- **"already being built by another process":** a game can only be built by one process at a time (for example the UI and a terminal).
+- **FlatImage problems:** set `FIM_DEBUG=1` for FlatImage's own debug output.
+
+## Limitations
+
+- **macOS installers** aren't supported.
+- **Steam games** generally need to be DRM-free (see [Steam](#steam)).
+- **NVIDIA** relies on FlatImage sharing the host driver through the `gpu` permission. It's untested, and probably fails on distros that keep libraries in `/usr/lib64` (Fedora, openSUSE).
+- **32-bit Windows games** can't play in-game video: Arch no longer packages a 32-bit `libvdpau`.
+- **Batocera** hasn't been tested (it runs everything as root, and needs FUSE and user namespaces).
+
+## Development
+
+Source is in `src/gog_flatimage/`. See [AGENTS.md](AGENTS.md) for the
+architecture, conventions and known gotchas.
