@@ -66,13 +66,18 @@ ALL_PERMS = ["audio", "dbus_system", "dbus_user", "dev", "gpu", "home", "input",
 
 def ensure_base(version: str = DEFAULT_VERSION, distro: str = DEFAULT_DISTRO) -> Path:
     """Download (and cache) a FlatImage base image, verified by GitHub's asset digest."""
-    dest = DOWNLOAD_CACHE / f"{distro}-x86_64-{version}.flatimage"
+    return download_release_asset(FLATIMAGE_REPO, version, f"{distro}-x86_64.flatimage",
+                                  DOWNLOAD_CACHE / f"{distro}-x86_64-{version}.flatimage")
+
+
+def download_release_asset(repo: str, tag: str, name: str, dest: Path) -> Path:
+    """Download (and cache) a GitHub release asset, verified by GitHub's asset digest."""
     if dest.exists():
         return dest
-    release = github_release(FLATIMAGE_REPO, version)
-    asset = next((a for a in release["assets"] if a["name"] == f"{distro}-x86_64.flatimage"), None)
+    release = github_release(repo, tag)
+    asset = next((a for a in release["assets"] if a["name"] == name), None)
     if asset is None:
-        raise BuildError(f"FlatImage {version} has no {distro}-x86_64.flatimage asset")
+        raise BuildError(f"{repo} {tag} has no {name} asset")
     part = download(asset["browser_download_url"], dest.with_name(dest.name + ".unverified"))
     # The release's .sha256sum files have been stale before; the API digest is authoritative.
     algo, _, expected = (asset.get("digest") or "").partition(":")

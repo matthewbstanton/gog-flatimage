@@ -49,6 +49,8 @@ PACKAGES = [
     "sqlite", "lib32-sqlite",
     # winebus hands every gamepad to its SDL backend; without libSDL2 no controller reaches the game.
     "sdl2-compat",
+    # The optional on-screen keyboard (osk.py): its binary links these, and its key labels need a font.
+    "sdl3", "sdl3_ttf", "ttf-dejavu",
 ]
 
 

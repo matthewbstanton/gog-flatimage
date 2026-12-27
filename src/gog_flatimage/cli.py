@@ -14,6 +14,7 @@ from . import __version__
 from .build import BuildOptions, build_game, output_path
 from .discover import FolderSource, discover, is_game_folder
 from .gameinfo import find_exes
+from .osk import DEFAULT_COMBO
 from .flatimage import DEFAULT_DISTRO, DEFAULT_VERSION, PORTAL_ENV, stop_host_processes
 from .proton import cached_ge_versions, find_installed_protons, list_ge_releases
 from .settings import GameSettings
@@ -49,6 +50,12 @@ def _add_build_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--sdl-input", action=argparse.BooleanOptionalAction,
                    help="Windows games: have Proton read controllers through SDL, for games that ignore the pad "
                         "(default: yes)")
+    p.add_argument("--virtual-keyboard", action=argparse.BooleanOptionalAction,
+                   help="add an on-screen keyboard driven by the controller, for games that need typing "
+                        "(default: no)")
+    p.add_argument("--virtual-keyboard-combo", metavar="BUTTONS",
+                   help=f"buttons that show/hide the on-screen keyboard, e.g. l3+r3 or guide+a "
+                        f"(default: {DEFAULT_COMBO})")
     p.add_argument("--save", action="store_true", help="remember these options in the game's properties file")
     p.add_argument("--keep-work", action="store_true", help="keep the work dir after a successful build")
     p.add_argument("--reinstall", action="store_true", help="rerun the installers even if a previous install exists")
@@ -71,6 +78,8 @@ def _merge(a: argparse.Namespace, folder: Path, single: bool) -> GameSettings:
         "batocera": a.batocera,
         "batocera_xbox_name": a.batocera_xbox_name,
         "sdl_input": a.sdl_input,
+        "virtual_keyboard": a.virtual_keyboard,
+        "virtual_keyboard_combo": a.virtual_keyboard_combo,
     }
     if single:
         launchers = [e.strip() for e in a.launchers.split(",") if e.strip()] if a.launchers is not None else None
@@ -101,6 +110,8 @@ def _options(a: argparse.Namespace, s: GameSettings) -> BuildOptions:
         batocera=s.batocera,
         batocera_xbox_name=s.batocera_xbox_name,
         sdl_input=s.sdl_input,
+        virtual_keyboard=s.virtual_keyboard,
+        virtual_keyboard_combo=s.virtual_keyboard_combo or DEFAULT_COMBO,
         exe=s.exe,
         launchers=s.launchers,
         args=shlex.split(s.args) if s.args is not None else None,

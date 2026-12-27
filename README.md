@@ -207,6 +207,7 @@ Build options. The ones marked *saved* can also come from the game's settings fi
 | `--dlc` / `--no-dlc` | install the DLC in `dlc/` (default: yes). *saved* |
 | `--patches` / `--no-patches` | install the patches in `patch/` (default: yes). *saved* |
 | `--launch-script`, `--batocera` | also write launch scripts (default: no); see [Launch scripts](#launch-scripts). *saved* |
+| `--virtual-keyboard`, `--virtual-keyboard-combo l3+r3` | add the [on-screen keyboard](#on-screen-keyboard) and choose the buttons that show it (default: no, `l3+r3`). *saved* |
 | `--save` | write the merged options back to the settings file |
 | `-o DIR`, `--work-dir DIR` | output dir (default: `dist`) and scratch dir (default: `build`) |
 | `--keep-work` | keep `build/<Game>/` (installer logs) after a successful build |
@@ -249,6 +250,7 @@ launch_script = true
 | `patches` | `false` skips all patches |
 | `exclude_patches` | comma-separated patch file names to skip |
 | `launch_script`, `batocera` | `true` writes the launch scripts below |
+| `virtual_keyboard`, `virtual_keyboard_combo` | `true` adds the on-screen keyboard; the combo shows it (default: `l3+r3`) |
 
 ## Choosing Proton
 
@@ -287,6 +289,22 @@ Start** quits the game and returns to EmulationStation, like emulated games.
 **On Batocera:** copy `batocera/<Game>.sh`, its `.sh.keys` and the `.flatimage`
 into `/userdata/roms/ports/`, then use *Main menu → Game settings → Update
 gamelists*. The game appears under **Ports**.
+
+## On-screen keyboard
+
+Some games ask you to type (a character name, say) and normally rely on Steam's
+on-screen keyboard, which isn't there without the Steam client. Tick
+**On-screen keyboard** (`virtual_keyboard = true`) and the image includes
+[gamepad-osk](https://github.com/0x90shell/gamepad-osk), a keyboard you drive
+with the controller:
+
+- **Showing it:** it runs hidden next to the game. Press the combo (default **L3 + R3**, i.e. both sticks clicked; set your own, such as `guide+a`) to show it, and **B** to hide it.
+- **Typing:** move with the left stick or D-pad and press **A** for the highlighted key. **X** is Backspace, **Y** Space, **RT** Enter, and holding **LT** is Shift. The right stick moves the mouse, and **RB** clicks.
+- **While it's shown,** the controller types instead of playing. This needs **Read controllers through SDL** (on by default) for Windows games: without it, Proton reads the pad directly and the game sees the presses too.
+- **Permissions:** it types through `/dev/uinput`. Batocera runs as root, so it just works there. On a desktop your user needs write access to `/dev/uinput`: Steam's udev rules usually grant it, or add yourself to the `input` group. If it can't start, the game runs without it.
+- **Combos with Start** are best avoided on Batocera, where Hotkey + Start quits the game.
+
+The keyboard is a pinned release (verified against GitHub's checksum) and adds about 5 MB to the image.
 
 ## Running the image
 

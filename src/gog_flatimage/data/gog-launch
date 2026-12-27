@@ -7,6 +7,8 @@ Usage (arguments after the image name are passed here):
     ./Game.flatimage --proton CMD...    run CMD in the game's prefix (winecfg, regedit, cmd, setup.exe /VERYSILENT ...)
                                         (Windows games only; native Linux games run without Proton)
     ./Game.flatimage --info             show the launch configuration
+
+Images built with the on-screen keyboard start it hidden next to the game; its pad combo shows it.
 """
 
 import json
@@ -17,6 +19,8 @@ import sys
 PROTON = "/opt/proton/proton"
 WINESERVER = "/opt/proton/files/bin/wineserver"
 CONFIG = "/opt/gog/game.json"
+OSK = "/usr/local/bin/gamepad-osk"
+OSK_CONFIG = "/opt/gog/gamepad-osk.conf"  # only in images built with the on-screen keyboard
 
 
 def proton(verb: str, args: list[str]) -> int:
@@ -25,6 +29,27 @@ def proton(verb: str, args: list[str]) -> int:
     # e.g. when a launcher exe starts the real game and returns immediately.
     subprocess.call([WINESERVER, "-w"])
     return rc
+
+
+def start_osk():
+    """The on-screen keyboard, hidden until its pad combo. The game runs without it if it fails."""
+    if not os.path.exists(OSK_CONFIG):
+        return None
+    try:
+        return subprocess.Popen([OSK, "--daemon", "--config", OSK_CONFIG])
+    except OSError as e:
+        print(f"on-screen keyboard not started: {e}", file=sys.stderr)
+        return None
+
+
+def stop_osk(osk) -> None:
+    if osk is None:
+        return
+    osk.terminate()
+    try:
+        osk.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        osk.kill()
 
 
 def main(argv: list[str]) -> int:
@@ -57,10 +82,14 @@ def main(argv: list[str]) -> int:
 
     exe = os.path.join(cfg["game_dir"], target["exe"])
     os.chdir(os.path.join(cfg["game_dir"], target["workdir"]) if target.get("workdir") else os.path.dirname(exe))
-    if cfg.get("platform") == "linux":
-        # Native build: run it directly. Wait for it (not exec) so the image stays mounted.
-        return subprocess.call([exe, *target.get("args", []), *argv])
-    return proton("waitforexitandrun", [exe, *target.get("args", []), *argv])
+    osk = start_osk()
+    try:
+        if cfg.get("platform") == "linux":
+            # Native build: run it directly. Wait for it (not exec) so the image stays mounted.
+            return subprocess.call([exe, *target.get("args", []), *argv])
+        return proton("waitforexitandrun", [exe, *target.get("args", []), *argv])
+    finally:
+        stop_osk(osk)
 
 
 if __name__ == "__main__":

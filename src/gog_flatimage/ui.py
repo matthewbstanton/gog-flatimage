@@ -23,6 +23,7 @@ from gi.repository import Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 from .discover import FolderSource, GameSource, discover, is_game_folder  # noqa: E402
 from .flatimage import ALL_PERMS  # noqa: E402
 from .gameinfo import find_exes  # noqa: E402
+from .osk import DEFAULT_COMBO  # noqa: E402
 from .proton import cached_ge_versions, find_installed_protons, list_ge_releases  # noqa: E402
 from .settings import GameSettings  # noqa: E402
 from .steam import SteamSource, find_steam_games, steam_source  # noqa: E402
@@ -135,6 +136,20 @@ class OptionsPanel(Gtk.Box):
             label="Read controllers through SDL",
             tooltip_text="Sets PROTON_PREFER_SDL. Try it when a game ignores the controller but takes the keyboard "
                          "(some Rewired games). Needs a rebuild")
+        self.virtual_keyboard = Gtk.CheckButton(
+            label="On-screen keyboard, shown with",
+            tooltip_text="Adds a keyboard you drive with the controller, for games that need typing (names) "
+                         "and normally rely on Steam's keyboard. Press the buttons together to show it; B hides it. "
+                         "While it's shown, the controller types instead of playing. Needs a rebuild")
+        self.virtual_keyboard_combo = Gtk.Entry(
+            placeholder_text=DEFAULT_COMBO, width_chars=16,
+            tooltip_text="2-4 of a, b, x, y, lb, rb, lt, rt, l3, r3, start, select, guide, up, down, left, right, "
+                         "joined with +. Avoid Start on Batocera: Hotkey + Start quits the game")
+        self.virtual_keyboard.bind_property("active", self.virtual_keyboard_combo, "sensitive",
+                                            GObject.BindingFlags.SYNC_CREATE)
+        keyboard_box = Gtk.Box(spacing=8)
+        keyboard_box.append(self.virtual_keyboard)
+        keyboard_box.append(self.virtual_keyboard_combo)
         self.platform = Gtk.DropDown.new_from_strings(["As installed", "Windows", "Linux"])
         self.platform.set_halign(Gtk.Align.START)
         self.platform.connect("notify::selected", lambda *_: self._platform_changed())
@@ -152,6 +167,7 @@ class OptionsPanel(Gtk.Box):
             ("Arguments", args_box, "Replace the launch arguments from goggame-*.info"),
             ("Compression", self.compression, "DwarFS level for the game layer: lower builds faster, higher is smaller"),
             ("Controller", self.sdl_input, None),
+            ("Keyboard", keyboard_box, None),
             ("Launch script", self.launch_script, None),
         ]
         self.row_labels: dict[Gtk.Widget, Gtk.Label] = {}
@@ -328,6 +344,8 @@ class OptionsPanel(Gtk.Box):
         self.batocera.set_active(s.batocera)
         self.batocera_xbox_name.set_active(s.batocera_xbox_name)
         self.sdl_input.set_active(s.sdl_input)
+        self.virtual_keyboard.set_active(s.virtual_keyboard)
+        self.virtual_keyboard_combo.set_text(s.virtual_keyboard_combo or "")
         for p, check in self.perm_checks.items():
             check.set_active(p in s.perms)
 
@@ -415,6 +433,8 @@ class OptionsPanel(Gtk.Box):
             batocera=self.batocera.get_active(),
             batocera_xbox_name=self.batocera_xbox_name.get_active(),
             sdl_input=self.sdl_input.get_active(),
+            virtual_keyboard=self.virtual_keyboard.get_active(),
+            virtual_keyboard_combo=self.virtual_keyboard_combo.get_text().strip() or None,
         )
 
     def save(self, only_if_changed: bool = False) -> None:

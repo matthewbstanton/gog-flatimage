@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from .discover import FolderSource, GameSource, discover
 from .launch_script import write_batocera_script, write_launch_script
 from .gog_linux import extract_game
+from .osk import DEFAULT_COMBO, OSK_BIN, OSK_CONFIG, ensure_osk, osk_config
 from .flatimage import ALL_PERMS, DEFAULT_DISTRO, DEFAULT_VERSION, FlatImage, image_cmd
 from .gameinfo import GameInfo, guess_linux_exe, find_exes, launcher_names, read_game_info
 from .proton import ensure_proton, lookup_umu_id, proton_version
@@ -55,6 +56,8 @@ class BuildOptions:
     batocera: bool = False  # also write dist/batocera/<Game>.sh + .sh.keys for Batocera's Ports
     batocera_xbox_name: bool = True  # the Batocera script renames Xbox pads so Unity games map them right
     sdl_input: bool = True  # Proton reads controllers through SDL instead of hidraw (PROTON_PREFER_SDL)
+    virtual_keyboard: bool = False  # add the on-screen keyboard (osk.py), shown with virtual_keyboard_combo
+    virtual_keyboard_combo: str = DEFAULT_COMBO
     exe: str | None = None
     launchers: list[str] = field(default_factory=list)  # several exes, each with its own launch scripts
     args: list[str] | None = None
@@ -272,6 +275,7 @@ def package(img: FlatImage, src: Source, opts: BuildOptions, proton_dir: Path) -
         "launchers": [{"name": t.name, "exe": t.exe, "args": t.args, "workdir": t.workdir} for t in launchers],
     }, indent=2).encode())
 
+    _add_osk(img, opts)
     clean_overlay(img)
     img.clear_binds()
     img.set_env(container_env(umu_id, store, opts.sdl_input))
@@ -279,6 +283,17 @@ def package(img: FlatImage, src: Source, opts: BuildOptions, proton_dir: Path) -
     img.set_boot(LAUNCHER)
     img.commit(opts.compression_level)
     return launchers
+
+
+def _add_osk(img: FlatImage, opts: BuildOptions) -> None:
+    """Add or remove the on-screen keyboard (a reused install may have it from an earlier run)."""
+    if not opts.virtual_keyboard:
+        for path in (OSK_BIN, OSK_CONFIG):
+            _host(img, path).unlink(missing_ok=True)
+        return
+    log.info("Adding the on-screen keyboard (show/hide: %s)", opts.virtual_keyboard_combo)
+    _write_host(img, OSK_BIN, ensure_osk().read_bytes(), 0o755)
+    _write_host(img, OSK_CONFIG, osk_config(opts.virtual_keyboard_combo).encode())
 
 
 def output_path(src: Source, opts: BuildOptions) -> Path:

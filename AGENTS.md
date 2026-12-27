@@ -51,6 +51,7 @@ src/gog_flatimage/
   proton.py        GE-Proton releases/downloads, installed-Proton detection, umu-id lookup
   gameinfo.py      goggame-*.info parsing; exe guessing (Windows and Linux)
   launch_script.py optional <Game>.sh and Batocera <Game>.sh + .sh.keys
+  osk.py           optional on-screen keyboard (gamepad-osk release binary, pinned and digest-verified)
   bundle.py        `bundle` command / build-bundle.sh: the tool itself as dist/gog-flatimage.flatimage
   data/gog-launch  launcher that runs *inside* the image (boot command)
   data/gog-flatimage-boot  boot command of the bundle (UI with no args, else the CLI)
@@ -108,6 +109,8 @@ Files are placed in the image by writing directly into the overlay's upper dir o
 - **Killing `fim_portal` doesn't kill the host process.** Host-side commands run under `setsid` and list their process group in `/tmp/gog-flatimage-<pid>.groups` (the bundle shares the host's `/tmp`) while they run. The CLI kills what's listed on SIGTERM (the UI's Stop), Ctrl-C or exit (`stop_host_processes`).
 - **Only `$HOME` is mounted, at `/home/<user>`.** Fedora Atomic paths (`/var/home/<user>`, from `cwd`, `libraryfolders.vdf` and so on) would be missing, so the bundle binds `$HOME` to `/var/home/$USER` (fim-bind expands variables).
 - **FlatImage ignores `TMPDIR`:** `/tmp/fim` is hardcoded.
+
+**On-screen keyboard (gamepad-osk):** the release binary links SDL3 and SDL3_ttf dynamically (`sdl3`, `sdl3_ttf` in `runtime.PACKAGES`; check with `readelf -d`, never `ldd` on downloads), and its key labels need a font (`ttf-dejavu`). `build._add_osk` writes the binary to `/usr/local/bin/gamepad-osk` and `/opt/gog/gamepad-osk.conf` (just `toggle_combo`); `gog-launch` starts `--daemon --config` when that file exists. It types through `/dev/uinput` (root on Batocera; a uaccess ACL or the `input` group on desktops) and `EVIOCGRAB`s the pad while shown, which only stops the game seeing presses when Proton reads the pad through SDL/evdev (`sdl_input`), not hidraw. Not yet tried in a real image.
 
 **Shell:** `pkill -f pattern` matches its own shell command line. Use a self-excluding pattern such as `pkill -f '[/]opt/gog/linux/Game/'`.
 
