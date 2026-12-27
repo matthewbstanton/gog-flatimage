@@ -8,17 +8,19 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from importlib import resources
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from .discover import GameSource, discover
+from .discover import FolderSource, GameSource, discover
 from .launch_script import write_batocera_script, write_launch_script
 from .gog_linux import extract_game
 from .flatimage import ALL_PERMS, DEFAULT_DISTRO, DEFAULT_VERSION, FlatImage, image_cmd
-from .gameinfo import GameInfo, guess_linux_exe, read_game_info
+from .gameinfo import GameInfo, guess_linux_exe, find_exes, launcher_names, read_game_info
 from .proton import ensure_proton, lookup_umu_id, proton_version
 from .runtime import PROTON_PATH, ensure_runtime
 from .steam import SteamSource
-from .util import BuildError, copy_file, force_rmtree, log, run
+from .util import BuildError, copy_file, force_rmtree, log, resolve_case_insensitive, run
+
+Source = GameSource | SteamSource | FolderSource
 
 # Container layout
 GOG_ROOT = "/opt/gog"
@@ -54,6 +56,7 @@ class BuildOptions:
     batocera_xbox_name: bool = True  # the Batocera script renames Xbox pads so Unity games map them right
     sdl_input: bool = True  # Proton reads controllers through SDL instead of hidraw (PROTON_PREFER_SDL)
     exe: str | None = None
+    launchers: list[str] = field(default_factory=list)  # several exes, each with its own launch scripts
     args: list[str] | None = None
     name: str | None = None
     keep_work: bool = False
@@ -62,13 +65,13 @@ class BuildOptions:
     replace: bool = True  # False: keep an existing image in output_dir and only (re)write the launch scripts
 
 
-def selected_dlcs(src: GameSource | SteamSource, opts: BuildOptions) -> list:
+def selected_dlcs(src: Source, opts: BuildOptions) -> list:
     if not opts.include_dlc or isinstance(src, SteamSource):
         return []
     return [d for d in src.dlcs if d.exe.name not in opts.exclude_dlc]
 
 
-def selected_patches(src: GameSource | SteamSource, opts: BuildOptions) -> list:
+def selected_patches(src: Source, opts: BuildOptions) -> list:
     if not opts.include_patches or isinstance(src, SteamSource):
         return []
     return [p for p in src.patches if p.exe.name not in opts.exclude_patches]
@@ -115,7 +118,7 @@ def _prepare(img: FlatImage, opts: BuildOptions, umu_id: str, store: str) -> Non
     _write_host(img, LAUNCHER, resources.files("gog_flatimage").joinpath("data/gog-launch").read_bytes(), 0o755)
 
 
-def game_dir_in_image(src: GameSource | SteamSource) -> str:
+def game_dir_in_image(src: Source) -> str:
     if src.effective_platform == "linux":
         return f"{LINUX_GAMES}/{src.id}"
     return f"{COMPAT}/pfx/drive_c/Games/{src.id}"
@@ -142,6 +145,20 @@ def install_steam(img: FlatImage, src: SteamSource, opts: BuildOptions, runtime:
     # anything the build writes must not leak back into Steam's copy.
     run(["cp", "-a", "--reflink=auto", f"{content}/.", dest])
     force_rmtree(dest / ".DepotDownloader")  # DepotDownloader's bookkeeping, not game files
+
+
+def install_folder(img: FlatImage, src: FolderSource, opts: BuildOptions) -> None:
+    """Copy an installed Windows game's files into a fresh prefix."""
+    _prepare(img, opts, "umu-default", "none")
+    log.info("Creating the Wine prefix")
+    img.exec(LAUNCHER, "--proton", "wineboot", "-u")
+    dest = _host(img, game_dir_in_image(src))
+    log.info("Copying %s", src.root)
+    dest.mkdir(parents=True, exist_ok=True)
+    # --reflink: instant and space-free on btrfs/xfs. Never hardlinks: the game writing into
+    # its own folder must not change the source copy.
+    run(["cp", "-a", "--reflink=auto", f"{src.root}/.", dest])
+    (dest / "gog-flatimage.properties").unlink(missing_ok=True)
 
 
 def install_gog_linux(img: FlatImage, src: GameSource, opts: BuildOptions) -> None:
@@ -183,14 +200,36 @@ def clean_overlay(img: FlatImage) -> None:
         force_rmtree(_host(img, path))
 
 
-def package(img: FlatImage, src: GameSource | SteamSource, opts: BuildOptions, proton_dir: Path) -> GameInfo:
+def _launchers(game_dir: Path, info: GameInfo, exes: list[str], args: list[str] | None) -> list[GameInfo]:
+    """One launch target per exe. A single one keeps the game's name (and its info's arguments)."""
+    if not exes:
+        return [info]
+    found = []
+    for exe in exes:
+        path = resolve_case_insensitive(game_dir, exe)
+        if path is None or not path.is_file() or not path.resolve().is_relative_to(game_dir.resolve()):
+            raise BuildError(f"launcher {exe} is not in the game folder")
+        found.append(str(PurePosixPath(path.relative_to(game_dir))))
+    if found == [info.exe]:
+        return [info]
+    names = [info.name] if len(found) == 1 else launcher_names(found)
+    return [GameInfo(info.game_id, name, exe, list(args or [])) for name, exe in zip(names, found)]
+
+
+def package(img: FlatImage, src: Source, opts: BuildOptions, proton_dir: Path) -> list[GameInfo]:
     game_dir_c = game_dir_in_image(src)
     game_dir = _host(img, game_dir_c)
     if not game_dir.is_dir() or not any(game_dir.iterdir()):
         raise BuildError(f"installer produced no files in {game_dir}; rerun with --reinstall")
 
     linux = src.effective_platform == "linux"
-    if linux and any(game_dir.glob("goggame-*.info")):
+    exes = opts.launchers
+    if isinstance(src, FolderSource):
+        exes = exes or ([opts.exe] if opts.exe else find_exes(game_dir))
+        if not exes:
+            raise BuildError(f"no game exe found in {src.root}; pick one in the UI or pass --launchers")
+        info = GameInfo(None, src.display_name, exes[0])
+    elif linux and any(game_dir.glob("goggame-*.info")):
         info = read_game_info(game_dir, src.display_name)  # GOG Linux builds ship the same launch metadata
     elif linux:
         exe = opts.exe or guess_linux_exe(game_dir)
@@ -199,20 +238,25 @@ def package(img: FlatImage, src: GameSource | SteamSource, opts: BuildOptions, p
         info = GameInfo(None, src.display_name, exe)
     else:
         info = read_game_info(game_dir, src.display_name)
-    if opts.exe:
+    if opts.exe and not opts.launchers:
         info.exe, info.workdir = opts.exe, None
     if opts.args is not None:
         info.args = opts.args
-    log.info("Game: %s -> %s %s", info.name, info.exe, " ".join(info.args))
+    launchers = _launchers(game_dir, info, exes, opts.args)
+    info = launchers[0]
+    for target in launchers:
+        log.info("Game: %s -> %s %s", target.name, target.exe, " ".join(target.args))
 
     if isinstance(src, SteamSource):
         # A numeric UMU_ID makes protonfixes use its Steam fixes for this app id.
         umu_id, store = src.game.appid, "steam"
+    elif isinstance(src, FolderSource):
+        umu_id, store = "umu-default", "none"
     else:
         umu_id, store = (lookup_umu_id(proton_dir, info.game_id) if info.game_id else None) or "umu-default", "gog"
     _write_host(img, f"{GOG_ROOT}/game.json", json.dumps({
         "id": src.id,
-        "name": info.name,
+        "name": src.display_name if len(launchers) > 1 else info.name,
         "gog_id": info.game_id,
         "steam_appid": src.game.appid if isinstance(src, SteamSource) else None,
         "platform": "linux" if linux else "windows",
@@ -224,8 +268,9 @@ def package(img: FlatImage, src: GameSource | SteamSource, opts: BuildOptions, p
         "exe": info.exe,
         "args": info.args,
         "workdir": info.workdir,
+        # The first one is the default; `./Game.flatimage --game NAME` starts another.
+        "launchers": [{"name": t.name, "exe": t.exe, "args": t.args, "workdir": t.workdir} for t in launchers],
     }, indent=2).encode())
-
 
     clean_overlay(img)
     img.clear_binds()
@@ -233,32 +278,37 @@ def package(img: FlatImage, src: GameSource | SteamSource, opts: BuildOptions, p
     img.set_perms(opts.perms)
     img.set_boot(LAUNCHER)
     img.commit(opts.compression_level)
-    return info
+    return launchers
 
 
-def output_path(src: GameSource | SteamSource, opts: BuildOptions) -> Path:
+def output_path(src: Source, opts: BuildOptions) -> Path:
     return (opts.output_dir / f"{opts.name or src.id}.flatimage").resolve()
 
 
-def _image_name(image: Path, fallback: str) -> str:
-    """The game name recorded in a built image's game.json."""
+def _image_launchers(image: Path, fallback: str) -> list[str]:
+    """The launcher names recorded in a built image's game.json (one: the game name)."""
     try:
         out = subprocess.run(image_cmd(image, "fim-exec", "cat", f"{GOG_ROOT}/game.json"), capture_output=True,
                              text=True, timeout=120).stdout
-        return json.loads(out).get("name") or fallback
-    except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as e:
+        cfg = json.loads(out)
+        names = [t["name"] for t in cfg.get("launchers") or []]
+        return names if len(names) > 1 else [cfg.get("name") or fallback]
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError, KeyError, TypeError) as e:
         log.debug("Could not read the game name from %s: %s", image.name, e)
-        return fallback
+        return [fallback]
 
 
-def _write_scripts(out: Path, name: str, opts: BuildOptions) -> None:
-    if opts.launch_script:
-        write_launch_script(out, name)
-    if opts.batocera:
-        write_batocera_script(out, name, opts.batocera_xbox_name)
+def _write_scripts(out: Path, names: list[str], opts: BuildOptions) -> None:
+    """Scripts for every launcher; with several, each one passes --game to pick its exe."""
+    for name in names:
+        game = name if len(names) > 1 else None
+        if opts.launch_script:
+            write_launch_script(out, name, game)
+        if opts.batocera:
+            write_batocera_script(out, name, opts.batocera_xbox_name, game)
 
 
-def build_game(src: GameSource | SteamSource, opts: BuildOptions) -> Path:
+def build_game(src: Source, opts: BuildOptions) -> Path:
     # One build per game at a time: two builds sharing build/<id>/ wreck each other's image.
     opts.work_dir.mkdir(parents=True, exist_ok=True)
     with open(opts.work_dir / f".{src.id}.lock", "w") as lock:
@@ -272,12 +322,12 @@ def build_game(src: GameSource | SteamSource, opts: BuildOptions) -> Path:
             if not (opts.launch_script or opts.batocera):
                 log.info("No launch scripts are enabled, so there is nothing else to do")
             else:
-                _write_scripts(out, _image_name(out, src.display_name), opts)
+                _write_scripts(out, _image_launchers(out, src.display_name), opts)
             return out
         return _build_locked(src, opts)
 
 
-def _build_locked(src: GameSource | SteamSource, opts: BuildOptions) -> Path:
+def _build_locked(src: Source, opts: BuildOptions) -> Path:
     if opts.platform:
         if opts.platform not in ("windows", "linux"):
             raise BuildError(f"platform must be windows or linux, not {opts.platform!r}")
@@ -304,11 +354,13 @@ def _build_locked(src: GameSource | SteamSource, opts: BuildOptions) -> Path:
         img.path.chmod(0o755)
         if isinstance(src, SteamSource):
             install_steam(img, src, opts, runtime)
+        elif isinstance(src, FolderSource):
+            install_folder(img, src, opts)
         else:
             install(img, src, opts, logs)
         marker.write_text(flavor)
 
-    info = package(img, src, opts, proton_dir)
+    launchers = package(img, src, opts, proton_dir)
 
     opts.output_dir.mkdir(parents=True, exist_ok=True)
     out = output_path(src, opts)
@@ -319,7 +371,7 @@ def _build_locked(src: GameSource | SteamSource, opts: BuildOptions) -> Path:
     if not opts.keep_work:
         force_rmtree(work)
     log.info("Built %s (%.1f GiB)", out, out.stat().st_size / 2**30)
-    _write_scripts(out, info.name, opts)
-    if isinstance(src, SteamSource) and src.game.uses_steam_api:
-        log.warning("%s ships Steam's API: it may refuse to start without the Steam client", src.game.name)
+    _write_scripts(out, [t.name for t in launchers], opts)
+    if src.game.uses_steam_api if isinstance(src, SteamSource) else getattr(src, "uses_steam_api", False):
+        log.warning("%s ships Steam's API: it may refuse to start without the Steam client", src.display_name)
     return out

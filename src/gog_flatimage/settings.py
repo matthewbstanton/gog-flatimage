@@ -25,6 +25,7 @@ class GameSettings:
     name: str | None = None               # output file name (default: folder name)
     proton: str | None = None             # GE-Proton tag or path (default: latest)
     exe: str | None = None                # launch exe override, relative to install dir
+    launchers: list[str] = field(default_factory=list)  # several exes in one image, each with its own scripts
     args: str | None = None               # launch args override; "" = no args
     compression_level: int | None = None  # 0-9 (default: FlatImage's 7)
     perms: list[str] = field(default_factory=lambda: list(DEFAULT_PERMS))
@@ -46,6 +47,7 @@ class GameSettings:
         self.perms = sorted(set(self.perms))
         self.exclude_dlc = sorted(set(self.exclude_dlc))
         self.exclude_patches = sorted(set(self.exclude_patches))
+        self.launchers = list(dict.fromkeys(self.launchers))  # order kept: the first one is the default
         return self
 
     @staticmethod
@@ -95,7 +97,7 @@ class GameSettings:
         ]
         for f in fields(self):
             value = getattr(self, f.name)
-            if value is None or (f.name in ("exclude_dlc", "exclude_patches") and not value):
+            if value is None or (f.name in ("exclude_dlc", "exclude_patches", "launchers") and not value):
                 continue
             if isinstance(value, bool):
                 value = "true" if value else "false"

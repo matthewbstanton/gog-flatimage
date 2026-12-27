@@ -12,6 +12,9 @@ Expected layout (one folder per game)::
             patch_<game>_<from>_(<from build>)_to_<to>_(<to build>).exe
 
 Patches are all installed right after the base game, in file name order.
+
+A folder can instead hold an already-installed Windows game (its files, not an
+installer): see FolderSource. It may be a collection with one exe per game.
 """
 
 from __future__ import annotations
@@ -20,7 +23,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .gameinfo import find_exes
 from .gog_linux import is_gog_linux_installer, read_gameinfo
+from .steam import STEAM_API_LIBS
 from .util import BuildError
 
 # setup_atari_50_the_anniversary_celebration_1.04_(64bit)_(69046).exe
@@ -84,6 +89,50 @@ class GameSource:
         return sum(i.size for i in [self.base, *self.dlcs])
 
 
+@dataclass
+class FolderSource:
+    """An installed Windows game's files, copied into the image as they are (no installer runs).
+
+    One image can start several of its exes (a collection such as FF I-VI): each one gets
+    its own launch scripts. The build's `launchers` setting picks them.
+    """
+
+    root: Path
+    id: str
+    uses_steam_api: bool = False  # ships Steam's API: may refuse to start without the Steam client
+    kind = "files"
+    platform = "windows"
+    platforms = ("windows",)
+    effective_platform = "windows"
+    version = "0"
+    dlcs = ()
+    patches = ()
+
+    @property
+    def display_name(self) -> str:
+        return self.id
+
+    @property
+    def size(self) -> int:
+        return sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file() and not p.is_symlink())
+
+
+def is_installed_folder(root: Path) -> bool:
+    """Installed game files rather than installers: a .dll at the top level, or else no installers at
+    the top level and an .exe in a subfolder other than dlc/ or patch/."""
+    if not root.is_dir():
+        return False
+    if any(p.suffix.lower() == ".dll" and p.is_file() for p in root.iterdir()):
+        return True
+    if available_platforms(root):
+        return False
+    return any(exe.split("/")[0] not in DLC_DIR_NAMES + PATCH_DIR_NAMES for exe in find_exes(root))
+
+
+def _ships_steam_api(root: Path) -> bool:
+    return any(p.name.lower() in STEAM_API_LIBS for p in root.rglob("*"))
+
+
 def _parse_installer(exe: Path) -> Installer:
     if exe.suffix.lower() == ".sh":
         name, version, build = read_gameinfo(exe)
@@ -127,15 +176,19 @@ def available_platforms(root: Path) -> tuple[str, ...]:
     return tuple(pl for pl in ("windows", "linux") if _installers(root, pl))
 
 
-def discover(root: Path, game_id: str | None = None, platform: str | None = None) -> GameSource:
+def discover(root: Path, game_id: str | None = None, platform: str | None = None) -> GameSource | FolderSource:
     """Find a game's installers. With both Windows and Linux installers present, Windows
     is the default (pass platform="linux" for the native build)."""
     root = root.resolve()
     if not root.is_dir():
         raise BuildError(f"not a directory: {root}")
+    if is_installed_folder(root):
+        if platform not in (None, "windows"):
+            raise BuildError(f"{root.name} holds installed Windows game files; there is no {platform} build")
+        return FolderSource(root, game_id or root.name, _ships_steam_api(root))
     platforms = available_platforms(root)
     if not platforms:
-        raise BuildError(f"no GOG installer (.exe or Linux .sh) found in {root}")
+        raise BuildError(f"no GOG installer (.exe or Linux .sh) or installed Windows game found in {root}")
     if platform and platform not in platforms:
         raise BuildError(f"{root.name} has no {platform} installer (found: {', '.join(platforms)})")
     platform = platform or platforms[0]
@@ -155,4 +208,4 @@ def discover(root: Path, game_id: str | None = None, platform: str | None = None
 
 
 def is_game_folder(path: Path) -> bool:
-    return path.is_dir() and bool(available_platforms(path))
+    return path.is_dir() and (bool(available_platforms(path)) or is_installed_folder(path))

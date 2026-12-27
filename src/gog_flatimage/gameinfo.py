@@ -70,6 +70,12 @@ def read_game_info(game_dir: Path, fallback_name: str) -> GameInfo:
     return GameInfo(None, fallback_name, exe)
 
 
+def find_exes(game_dir: Path) -> list[str]:
+    """Every .exe under game_dir, sorted, relative with POSIX separators."""
+    return sorted(str(PurePosixPath(p.relative_to(game_dir))) for p in game_dir.rglob("*")
+                  if p.suffix.lower() == ".exe" and p.is_file())
+
+
 def guess_exe(game_dir: Path) -> str | None:
     """Pick the game's exe: Unity's Name.exe + Name_Data, Unreal's *-Shipping.exe, else shallowest/largest."""
     exes = [p for p in game_dir.rglob("*") if p.suffix.lower() == ".exe" and p.is_file()
@@ -82,6 +88,12 @@ def guess_exe(game_dir: Path) -> str | None:
     pool = unity or unreal or exes
     best = min(pool, key=lambda p: (len(p.relative_to(game_dir).parts), -p.stat().st_size))
     return str(PurePosixPath(best.relative_to(game_dir)))
+
+
+def launcher_names(exes: list[str]) -> list[str]:
+    """Readable, distinct names for several launch targets: the exe name, plus its folder where two clash."""
+    stems = [PurePosixPath(e).stem for e in exes]
+    return [f"{PurePosixPath(e).parent.name} {s}".strip() if stems.count(s) > 1 else s for e, s in zip(exes, stems)]
 
 
 # Helpers shipped next to Linux games that are never the game itself.

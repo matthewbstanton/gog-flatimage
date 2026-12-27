@@ -3,6 +3,9 @@
 - Plain launch script: <Game>.sh beside the image that starts it from anywhere.
 - Batocera launch script: dist/batocera/<Game>.sh plus <Game>.sh.keys (Batocera's pad
   mapping), meant to be copied with the image into /userdata/roms/ports/.
+
+An image holding several games (a collection) gets one script of each kind per game,
+each starting the image with --game <name>.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ from .util import log
 PLAIN = """#!/bin/sh
 # Launch script for {name}, made by gog-flatimage. Keep it next to {image}.
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
-{ensure_exec}exec ./{image_q} "$@"
+{ensure_exec}exec ./{image_q}{game_args} "$@"
 """
 
 BATOCERA = """#!/bin/bash
@@ -28,7 +31,7 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # Next to the image in roms/ports, or in dist/batocera/ with the image one level up.
 [ -e ./{image_q} ] || cd ..
 export DISPLAY="${{DISPLAY:-:0.0}}"
-{sdl_config}{ensure_exec}exec ./{image_q} "$@"
+{sdl_config}{ensure_exec}exec ./{image_q}{game_args} "$@"
 """
 
 # Batocera's xone driver names Xbox pads "Microsoft Xbox Controller". Hollow Knight (and other
@@ -70,24 +73,25 @@ def script_name(display_name: str) -> str:
     return (re.sub(r"\s+", " ", name).strip() or "game") + ".sh"
 
 
-def _write(path: Path, template: str, image: Path, display_name: str, **extra: str) -> Path:
+def _write(path: Path, template: str, image: Path, display_name: str, game: str | None, **extra: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fields = dict(name=display_name, image=image.name, image_q=shlex.quote(image.name), **extra)
+    fields = dict(name=display_name, image=image.name, image_q=shlex.quote(image.name),
+                  game_args=f" --game {shlex.quote(game)}" if game else "", **extra)
     path.write_text(template.format(ensure_exec=ENSURE_EXEC.format(**fields), **fields))
     path.chmod(0o755)
     return path
 
 
-def write_launch_script(image: Path, display_name: str) -> Path:
-    script = _write(image.parent / script_name(display_name), PLAIN, image, display_name)
+def write_launch_script(image: Path, display_name: str, game: str | None = None) -> Path:
+    script = _write(image.parent / script_name(display_name), PLAIN, image, display_name, game)
     log.info("Launch script: %s", script)
     return script
 
 
-def write_batocera_script(image: Path, display_name: str, xbox_name: bool = True) -> Path:
+def write_batocera_script(image: Path, display_name: str, xbox_name: bool = True, game: str | None = None) -> Path:
     script = image.parent / "batocera" / script_name(display_name)
     keys = script.with_name(script.name + ".keys")
-    _write(script, BATOCERA, image, display_name, keys=keys.name, sdl_config=SDL_CONFIG if xbox_name else "")
+    _write(script, BATOCERA, image, display_name, game, keys=keys.name, sdl_config=SDL_CONFIG if xbox_name else "")
     keys.write_text(json.dumps(KEYS, indent=2) + "\n")
     log.info("Batocera launch script: %s (+ %s)", script, keys.name)
     return script

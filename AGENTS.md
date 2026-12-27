@@ -5,8 +5,8 @@ docs are in [README.md](README.md).
 
 ## What this is
 
-A Python tool that turns GOG installers (Windows `.exe` and Linux `.sh`) and
-installed Steam games into single-file [FlatImage](https://github.com/flatimage/flatimage)
+A Python tool that turns GOG installers (Windows `.exe` and Linux `.sh`),
+installed Steam games and folders of installed Windows game files into single-file [FlatImage](https://github.com/flatimage/flatimage)
 containers. Windows games run under a GE-Proton bundled in the image, and Linux
 games run natively in the image's Arch userland. It has a CLI and a GTK 4 UI.
 
@@ -40,7 +40,8 @@ src/gog_flatimage/
   cli.py           argparse front end; merges per-game settings with flags; `ui` re-exec
   ui.py            GTK 4 window: game list, options form, build queue (subprocesses), QR sign-in window
   settings.py      GameSettings <-> gog-flatimage.properties (key = value)
-  discover.py      GOG folder -> GameSource (Windows .exe/.bin or Linux .sh, DLC in dlc/, patches in patch/)
+  discover.py      GOG folder -> GameSource (Windows .exe/.bin or Linux .sh, DLC in dlc/, patches in patch/),
+                   or FolderSource (installed Windows game files, maybe several games)
   gog_linux.py     GOG Linux .sh: read gameinfo, unpack data/noarch/game/ from the appended zip
   steam.py         Steam libraries/manifests -> SteamGame/SteamSource (platform, Steam API flag)
   steam_depot.py   DepotDownloader for the platform Steam didn't install (QR login, cached)
@@ -65,8 +66,11 @@ src/gog_flatimage/
    - **GOG Windows:** `install()` runs the Inno installers via `gog-launch --proton setup.exe /VERYSILENT /DIR=C:\Games\<id>`: the base game, then every patch in `patch/` (file name order), then DLC.
    - **GOG Linux:** `install_gog_linux()` extracts into `/opt/gog/linux/<id>`.
    - **Steam:** `install_steam()` copies the folder (after `download_depot` if the other platform was chosen).
-4. **Package:** `package()` works out the launch target, writes `/opt/gog/game.json` and the env, cleans temp files and runs `fim-layer commit binary`.
+   - **Installed files:** `install_folder()` copies the folder into a fresh prefix.
+4. **Package:** `package()` works out the launch targets, writes `/opt/gog/game.json` and the env, cleans temp files and runs `fim-layer commit binary`.
 5. **Output:** move to `dist/`, and optionally write launch scripts.
+
+**Several launch targets:** the `launchers` setting (exes relative to the game dir; for a `FolderSource` it defaults to every exe in the folder, `gameinfo.find_exes`) gives `game.json` a `launchers` list. Its top-level `exe`/`args`/`workdir` mirror the first entry, so older readers still work. `gog-launch --game NAME|N` picks an entry, and each launcher gets its own scripts passing `--game`. With one launcher nothing changes: no `--game`, and the script is named after the game.
 
 Files are placed in the image by writing directly into the overlay's upper dir on the host (`FlatImage.upper`, i.e. `.<image>.data/root/`) while no container is running. `build._write_host` does this.
 

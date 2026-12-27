@@ -12,7 +12,8 @@ from pathlib import Path
 
 from . import __version__
 from .build import BuildOptions, build_game, output_path
-from .discover import discover, is_game_folder
+from .discover import FolderSource, discover, is_game_folder
+from .gameinfo import find_exes
 from .flatimage import DEFAULT_DISTRO, DEFAULT_VERSION, PORTAL_ENV, stop_host_processes
 from .proton import cached_ge_versions, find_installed_protons, list_ge_releases
 from .settings import GameSettings
@@ -72,7 +73,8 @@ def _merge(a: argparse.Namespace, folder: Path, single: bool) -> GameSettings:
         "sdl_input": a.sdl_input,
     }
     if single:
-        overrides.update(name=a.name, exe=a.exe, args=a.args)
+        launchers = [e.strip() for e in a.launchers.split(",") if e.strip()] if a.launchers is not None else None
+        overrides.update(name=a.name, exe=a.exe, args=a.args, launchers=launchers)
     for key, value in overrides.items():
         if value is not None:
             setattr(s, key, value)
@@ -100,6 +102,7 @@ def _options(a: argparse.Namespace, s: GameSettings) -> BuildOptions:
         batocera_xbox_name=s.batocera_xbox_name,
         sdl_input=s.sdl_input,
         exe=s.exe,
+        launchers=s.launchers,
         args=shlex.split(s.args) if s.args is not None else None,
         name=s.name,
         keep_work=a.keep_work,
@@ -156,6 +159,16 @@ def _print_source(spec: str, installers: Path) -> None:
             print("  warning: ships Steam's API, so it may refuse to start without the Steam client")
         return
     s = GameSettings.load(src.root)
+    if isinstance(src, FolderSource):
+        print(f"{src.id}  ({src.root}, installed Windows game files, {src.size / 2**30:.1f} GiB)")
+        exes = find_exes(src.root)
+        chosen = s.launchers or ([s.exe] if s.exe else exes)
+        for exe in exes:
+            print(f"  {'*' if exe in chosen else ' '} {exe}")
+        print("  (* = gets a launcher; change with --launchers or in the UI)")
+        if src.uses_steam_api:
+            print("  warning: ships Steam's API, so it may refuse to start without the Steam client")
+        return
     if s.platform in src.platforms and s.platform != src.platform:
         src = discover(src.root, src.id, s.platform)
     print(f"{src.id}  ({src.root}, {src.platform} build"
@@ -211,11 +224,16 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_build = sub.add_parser("build", help="build one game: installers/<Game>/ or steam:<appid>")
-    p_build.add_argument("source", help="GOG installer folder, or steam:<appid|name> for an installed Steam game")
+    p_build.add_argument("source", help="GOG installer folder, a folder with an installed Windows game's files, "
+                                        "or steam:<appid|name> for an installed Steam game")
     p_build.add_argument("--installers", type=Path, default=Path("installers"),
                          help="installers folder; Steam games keep their settings in <installers>/steam/<appid>/")
     p_build.add_argument("--name", help="output file name without extension (default: folder name)")
     p_build.add_argument("--exe", help="game exe relative to the install dir (default: from goggame-*.info)")
+    p_build.add_argument("--launchers",
+                         help="comma-separated exes relative to the game folder, one launch script each, for an "
+                              "image holding several games; \"\" for just the default (installed game folders: "
+                              "every exe in it)")
     p_build.add_argument("--args", help="arguments for the game exe; \"\" for none (default: from goggame-*.info)")
     _add_build_args(p_build)
 

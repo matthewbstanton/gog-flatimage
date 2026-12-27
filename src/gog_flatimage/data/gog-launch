@@ -3,6 +3,7 @@
 
 Usage (arguments after the image name are passed here):
     ./Game.flatimage [game args...]     launch the game
+    ./Game.flatimage --game NAME [args] launch one of the image's games (collections; NAME or number, see --info)
     ./Game.flatimage --proton CMD...    run CMD in the game's prefix (winecfg, regedit, cmd, setup.exe /VERYSILENT ...)
                                         (Windows games only; native Linux games run without Proton)
     ./Game.flatimage --info             show the launch configuration
@@ -42,12 +43,24 @@ def main(argv: list[str]) -> int:
         print(json.dumps(cfg, indent=2))
         return 0
 
-    exe = os.path.join(cfg["game_dir"], cfg["exe"])
-    os.chdir(os.path.join(cfg["game_dir"], cfg["workdir"]) if cfg.get("workdir") else os.path.dirname(exe))
+    target = cfg
+    if argv and argv[0] == "--game":
+        launchers = cfg.get("launchers") or [cfg]
+        key = argv[1].casefold() if len(argv) > 1 else ""
+        target = next((t for i, t in enumerate(launchers, 1)
+                       if key and key in (t.get("name", "").casefold(), str(i))), None)
+        if target is None:
+            names = "\n".join(f"  {i}  {t.get('name')}" for i, t in enumerate(launchers, 1))
+            print(f"usage: --game NAME|NUMBER [ARGS...], one of:\n{names}", file=sys.stderr)
+            return 2
+        argv = argv[2:]
+
+    exe = os.path.join(cfg["game_dir"], target["exe"])
+    os.chdir(os.path.join(cfg["game_dir"], target["workdir"]) if target.get("workdir") else os.path.dirname(exe))
     if cfg.get("platform") == "linux":
         # Native build: run it directly. Wait for it (not exec) so the image stays mounted.
-        return subprocess.call([exe, *cfg.get("args", []), *argv])
-    return proton("waitforexitandrun", [exe, *cfg.get("args", []), *argv])
+        return subprocess.call([exe, *target.get("args", []), *argv])
+    return proton("waitforexitandrun", [exe, *target.get("args", []), *argv])
 
 
 if __name__ == "__main__":

@@ -20,8 +20,9 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from .discover import GameSource, discover, is_game_folder  # noqa: E402
+from .discover import FolderSource, GameSource, discover, is_game_folder  # noqa: E402
 from .flatimage import ALL_PERMS  # noqa: E402
+from .gameinfo import find_exes  # noqa: E402
 from .proton import cached_ge_versions, find_installed_protons, list_ge_releases  # noqa: E402
 from .settings import GameSettings  # noqa: E402
 from .steam import SteamSource, find_steam_games, steam_source  # noqa: E402
@@ -49,7 +50,7 @@ class EmptyProject:
 
 
 class GameRow(Gtk.ListBoxRow):
-    def __init__(self, src: GameSource | SteamSource | EmptyProject):
+    def __init__(self, src: GameSource | SteamSource | FolderSource | EmptyProject):
         super().__init__()
         self.src = src
         box = Gtk.Box(spacing=8, margin_top=6, margin_bottom=6, margin_start=6, margin_end=8)
@@ -63,6 +64,10 @@ class GameRow(Gtk.ListBoxRow):
             tag = Gtk.Label(label="Steam · Linux" if linux else "Steam",
                             tooltip_text=f"{'Native Linux build' if linux else 'Windows build'}, "
                                          f"installed by {src.game.source}")
+            tag.add_css_class("dim-label")
+            widgets.append(tag)
+        elif isinstance(src, FolderSource):
+            tag = Gtk.Label(label="Game files", tooltip_text="An installed Windows game, copied into the image as is")
             tag.add_css_class("dim-label")
             widgets.append(tag)
         elif "linux" in src.platforms:
@@ -163,13 +168,20 @@ class OptionsPanel(Gtk.Box):
         self.append(self._section("Batocera"))
         self.append(self.batocera)
 
-        self.append(self._section("DLC"))
+        self.launcher_section = self._section("Executables")
+        self.launcher_hint = Gtk.Label(
+            xalign=0, wrap=True,
+            label="Each checked exe is a game in this image and gets its own launch scripts, named after the exe. "
+                  "The first one starts when the image is run directly.")
+        self.launcher_hint.add_css_class("dim-label")
+        self.launcher_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.dlc_section = self._section("DLC")
         self.dlc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.append(self.dlc_box)
-
-        self.append(self._section("Patches"))
+        self.patch_section = self._section("Patches")
         self.patch_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.append(self.patch_box)
+        for w in (self.launcher_section, self.launcher_hint, self.launcher_box,
+                  self.dlc_section, self.dlc_box, self.patch_section, self.patch_box):
+            self.append(w)
 
         advanced = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=6)
         advanced.append(self._section("Permissions"))
@@ -194,6 +206,8 @@ class OptionsPanel(Gtk.Box):
         self.append(buttons)
         self.dlc_checks: dict[str, Gtk.CheckButton] = {}
         self.patch_checks: dict[str, Gtk.CheckButton] = {}
+        self.launcher_checks: dict[str, Gtk.CheckButton] = {}
+        self.default_launchers: list[str] = []
         self.set_sensitive(False)
 
     def _has_platform_choice(self) -> bool:
@@ -250,7 +264,7 @@ class OptionsPanel(Gtk.Box):
         lbl.add_css_class("heading")
         return lbl
 
-    def show_game(self, src: GameSource | SteamSource | EmptyProject) -> None:
+    def show_game(self, src: GameSource | SteamSource | FolderSource | EmptyProject) -> None:
         s = GameSettings.load(src.root)
         if not isinstance(src, SteamSource) and s.platform in src.platforms and s.platform != src.platform:
             src = discover(src.root, src.id, s.platform)  # show that build's installers and DLC
@@ -268,8 +282,14 @@ class OptionsPanel(Gtk.Box):
             self.warning.set_visible(g.uses_steam_api)
         elif isinstance(src, EmptyProject):
             self.subheading.set_label(f"{src.root}\nNo GOG installers yet: add the setup .exe (and .bin) or "
-                                      "Linux .sh files to this folder, then rescan")
+                                      "Linux .sh files to this folder, or an installed Windows game's files, "
+                                      "then rescan")
             self.warning.set_visible(False)
+        elif isinstance(src, FolderSource):
+            self.subheading.set_label(f"{src.root}\nInstalled Windows game files, copied into the image as they are · "
+                                      f"{src.size / 2**30:.1f} GiB")
+            self.warning.set_label("⚠ Ships Steam's API: this game may refuse to start without the Steam client.")
+            self.warning.set_visible(src.uses_steam_api)
         else:
             kind = "Linux installer (runs natively)" if src.platform == "linux" else "Windows installer"
             patches = f"{len(src.patches)} patch{'es' if len(src.patches) != 1 else ''} · " if src.patches else ""
@@ -281,6 +301,14 @@ class OptionsPanel(Gtk.Box):
         self.name.set_text(s.name or "")
         self.name.set_placeholder_text(src.id)
         self.exe.set_placeholder_text("auto-detected" if isinstance(src, SteamSource) else "from goggame-*.info")
+        folder = isinstance(src, FolderSource)
+        self.exe.set_visible(not folder)
+        self.row_labels[self.exe].set_visible(not folder)
+        for w in (self.launcher_section, self.launcher_hint, self.launcher_box):
+            w.set_visible(folder)
+        for w in (self.dlc_section, self.dlc_box, self.patch_section, self.patch_box):
+            w.set_visible(not folder)
+        self._fill_launchers(src, s)
         steam = isinstance(src, SteamSource)
         choice = self._has_platform_choice()
         self.platform_row.set_visible(choice)
@@ -334,6 +362,34 @@ class OptionsPanel(Gtk.Box):
             none.add_css_class("dim-label")
             self.patch_box.append(none)
 
+    def _fill_launchers(self, src, s: GameSettings) -> None:
+        while (child := self.launcher_box.get_first_child()) is not None:
+            self.launcher_box.remove(child)
+        self.launcher_checks = {}
+        if not isinstance(src, FolderSource):
+            return
+        exes = self.default_launchers = find_exes(src.root)
+        chosen = s.launchers or ([s.exe] if s.exe else exes)
+        for exe in exes:
+            check = Gtk.CheckButton(label=exe, active=exe in chosen)
+            check.connect("toggled", self._launcher_toggled)
+            self.launcher_checks[exe] = check
+            self.launcher_box.append(check)
+        if not exes:
+            none = Gtk.Label(label="No game .exe found in this folder", xalign=0)
+            none.add_css_class("dim-label")
+            self.launcher_box.append(none)
+
+    def _launcher_toggled(self, check: Gtk.CheckButton) -> None:
+        if not any(c.get_active() for c in self.launcher_checks.values()):
+            check.set_active(True)  # an image needs something to start
+
+    def _launchers(self) -> list[str]:
+        if not isinstance(self.src, FolderSource):
+            return list(self.loaded.launchers) if self.loaded else []  # set from the CLI: keep it
+        chosen = [e for e, c in self.launcher_checks.items() if c.get_active()]
+        return [] if chosen == self.default_launchers else chosen
+
     def current(self) -> GameSettings | None:
         if self.src is None:
             return None
@@ -345,7 +401,8 @@ class OptionsPanel(Gtk.Box):
         return GameSettings(
             name=self.name.get_text().strip() or None,
             proton=self.proton_values[self.proton.get_selected()] if self.proton_values else None,
-            exe=self.exe.get_text().strip() or None,
+            exe=None if isinstance(self.src, FolderSource) else self.exe.get_text().strip() or None,
+            launchers=self._launchers(),
             args=self.args.get_text().strip() if self.args_override.get_active() else None,
             compression_level=None if level == 0 else level - 1,
             perms=[p for p, c in self.perm_checks.items() if c.get_active()],
@@ -604,7 +661,9 @@ class Window(Gtk.ApplicationWindow):
                          wrap_mode=Pango.WrapMode.CHAR, max_width_chars=60)
         path.add_css_class("monospace")
         hint = Gtk.Label(label="Add your GOG installer files into this folder, then press ⟳ to rescan.\n"
-                               "DLC installers go in the dlc/ subfolder inside it, and GOG patches in patch/.", xalign=0, wrap=True)
+                               "DLC installers go in the dlc/ subfolder inside it, and GOG patches in patch/.\n"
+                               "A game that is already installed works too: copy its files in instead.",
+                         xalign=0, wrap=True)
         open_btn = Gtk.Button(label="Open Folder")
         open_btn.connect("clicked", lambda _b: Gtk.FileLauncher(file=Gio.File.new_for_path(str(folder)))
                          .launch(win, None, None))
@@ -640,7 +699,8 @@ class Window(Gtk.ApplicationWindow):
         if empty := [r for r in rows if isinstance(r.src, EmptyProject)]:
             names = "\n".join(f"• {r.src.root}" for r in empty)
             Gtk.AlertDialog(message="No GOG installers found", modal=True,
-                            detail=f"Add the game's GOG installer files to:\n{names}\n\n"
+                            detail=f"Add the game's GOG installer files, or an installed Windows game's files, to:"
+                                   f"\n{names}\n\n"
                                    "then press ⟳ to rescan and build again.").show(self)
             self.status.set_label("Build cancelled: no GOG installers")
             return
