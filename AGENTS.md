@@ -40,7 +40,7 @@ src/gog_flatimage/
   cli.py           argparse front end; merges per-game settings with flags; `ui` re-exec
   ui.py            GTK 4 window: game list, options form, build queue (subprocesses), QR sign-in window
   settings.py      GameSettings <-> gog-flatimage.properties (key = value)
-  discover.py      GOG folder -> GameSource (Windows .exe/.bin or Linux .sh, DLC in dlc/)
+  discover.py      GOG folder -> GameSource (Windows .exe/.bin or Linux .sh, DLC in dlc/, patches in patch/)
   gog_linux.py     GOG Linux .sh: read gameinfo, unpack data/noarch/game/ from the appended zip
   steam.py         Steam libraries/manifests -> SteamGame/SteamSource (platform, Steam API flag)
   steam_depot.py   DepotDownloader for the platform Steam didn't install (QR login, cached)
@@ -62,7 +62,7 @@ src/gog_flatimage/
 1. **Runtime:** `ensure_proton` and `ensure_runtime`. The runtime is cached by FlatImage version, Proton version and a hash of `runtime.PACKAGES`, so changing `PACKAGES` rebuilds it automatically.
 2. **Work image:** copy the runtime to `build/<id>/<id>.flatimage`. A `.installed` marker holding `<kind>-<platform>` allows reuse after a failed packaging step.
 3. **Install,** by source:
-   - **GOG Windows:** `install()` runs the Inno installers via `gog-launch --proton setup.exe /VERYSILENT /DIR=C:\Games\<id>`.
+   - **GOG Windows:** `install()` runs the Inno installers via `gog-launch --proton setup.exe /VERYSILENT /DIR=C:\Games\<id>`: the base game, then every patch in `patch/` (file name order), then DLC.
    - **GOG Linux:** `install_gog_linux()` extracts into `/opt/gog/linux/<id>`.
    - **Steam:** `install_steam()` copies the folder (after `download_depot` if the other platform was chosen).
 4. **Package:** `package()` works out the launch target, writes `/opt/gog/game.json` and the env, cleans temp files and runs `fim-layer commit binary`.

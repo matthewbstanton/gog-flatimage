@@ -8,6 +8,10 @@ Expected layout (one folder per game)::
         dlc/
             setup_<dlc>_<version>_..._(<build>).exe
             setup_<dlc>_<version>_..._(<build>)-1.bin
+        patch/
+            patch_<game>_<from>_(<from build>)_to_<to>_(<to build>).exe
+
+Patches are all installed right after the base game, in file name order.
 """
 
 from __future__ import annotations
@@ -25,7 +29,17 @@ SETUP_RE = re.compile(
     re.IGNORECASE,
 )
 
+# The build number at the end: ..._(64bit)_(94358)
+BUILD_RE = re.compile(r"_\((?P<build>\d+(?:\.\d+)*)\)$")
+# patch_tomb_raider_i-iii_remastered_1.0_(71009)_to_1.01_(71193).exe
+PATCH_RE = re.compile(
+    r"^patch_(?P<name>.+?)_(?P<from_version>[^_]+)(?:_\([^)]*\))*?_\((?P<from_build>\d+)\)"
+    r"_to_(?P<to_version>[^_]+)(?:_\([^)]*\))*?_\((?P<to_build>\d+)\)$",
+    re.IGNORECASE,
+)
+
 DLC_DIR_NAMES = ("dlc", "dlcs", "DLC")
+PATCH_DIR_NAMES = ("patch", "patches", "Patch", "Patches")
 
 
 @dataclass
@@ -47,6 +61,7 @@ class GameSource:
     id: str
     base: Installer
     dlcs: list[Installer] = field(default_factory=list)
+    patches: list[Installer] = field(default_factory=list)  # Windows only; GOG ships no Linux patches
     platform: str = "windows"        # "windows": Inno Setup .exe under Proton; "linux": GOG .sh, runs natively
     platforms: tuple[str, ...] = ("windows",)  # which installer kinds the folder has
 
@@ -75,10 +90,15 @@ def _parse_installer(exe: Path) -> Installer:
         return Installer(exe, [], name, version, build)
     stem = exe.stem
     parts = sorted(exe.parent.glob(f"{glob_escape(stem)}-*.bin"), key=_part_index)
-    m = SETUP_RE.match(stem)
-    if m:
+    if m := PATCH_RE.match(stem):
+        return Installer(exe, parts, f"{m['name'].replace('_', ' ')} {m['from_version']} to {m['to_version']}",
+                         m["to_version"], m["to_build"])
+    if m := SETUP_RE.match(stem):
         return Installer(exe, parts, m["name"].replace("_", " "), m["version"], m["build"])
-    return Installer(exe, parts, stem)
+    # No dotted version (e.g. "..._day_90_(64bit)_(94358)"): keep the build number anyway.
+    build = m["build"] if (m := BUILD_RE.search(stem)) else None
+    name = re.sub(r"(_\([^)]*\))+$", "", re.sub(r"^setup_", "", stem, flags=re.IGNORECASE))
+    return Installer(exe, parts, name.replace("_", " ") if build else stem, None, build)
 
 
 def glob_escape(text: str) -> str:
@@ -97,6 +117,10 @@ def _installers(folder: Path, platform: str) -> list[Path]:
     if platform == "linux":
         return [p for p in files if is_gog_linux_installer(p)]
     return [p for p in files if p.suffix.lower() == ".exe"]
+
+
+def _subdir(root: Path, names: tuple[str, ...]) -> Path | None:
+    return next((root / n for n in names if (root / n).is_dir()), None)
 
 
 def available_platforms(root: Path) -> tuple[str, ...]:
@@ -121,14 +145,12 @@ def discover(root: Path, game_id: str | None = None, platform: str | None = None
     base = max(candidates, key=lambda i: i.size)
     extras = [c for c in candidates if c is not base]
 
-    dlcs: list[Installer] = []
-    for name in DLC_DIR_NAMES:
-        d = root / name
-        if d.is_dir():
-            dlcs = [_parse_installer(p) for p in _installers(d, platform)]
-            break
+    d = _subdir(root, DLC_DIR_NAMES)
+    dlcs = [_parse_installer(p) for p in _installers(d, platform)] if d else []
+    d = _subdir(root, PATCH_DIR_NAMES)
+    patches = [_parse_installer(p) for p in _installers(d, platform)] if d and platform == "windows" else []
 
-    return GameSource(root=root, id=game_id or root.name, base=base, dlcs=extras + dlcs,
+    return GameSource(root=root, id=game_id or root.name, base=base, dlcs=extras + dlcs, patches=patches,
                       platform=platform, platforms=platforms)
 
 

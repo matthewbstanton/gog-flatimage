@@ -34,6 +34,8 @@ def _add_build_args(p: argparse.ArgumentParser) -> None:
                    help="DwarFS compression level for the game layer (FlatImage default: 7)")
     p.add_argument("--perms", help="comma-separated FlatImage permissions given to the game")
     p.add_argument("--dlc", action=argparse.BooleanOptionalAction, help="install the DLC in dlc/ (default: yes)")
+    p.add_argument("--patches", action=argparse.BooleanOptionalAction,
+                   help="install the patches in patch/ (default: yes)")
     p.add_argument("--platform", choices=["windows", "linux"],
                    help="Steam games: package this build, downloading it from Steam if it isn't the installed one")
     p.add_argument("--launch-script", action=argparse.BooleanOptionalAction,
@@ -62,6 +64,7 @@ def _merge(a: argparse.Namespace, folder: Path, single: bool) -> GameSettings:
         "compression_level": a.compression_level,
         "perms": [p for p in a.perms.split(",") if p] if a.perms is not None else None,
         "dlc": a.dlc,
+        "patches": a.patches,
         "platform": a.platform,
         "launch_script": a.launch_script,
         "batocera": a.batocera,
@@ -89,6 +92,8 @@ def _options(a: argparse.Namespace, s: GameSettings) -> BuildOptions:
         perms=s.perms,
         include_dlc=s.dlc,
         exclude_dlc=s.exclude_dlc,
+        include_patches=s.patches,
+        exclude_patches=s.exclude_patches,
         platform=s.platform,
         launch_script=s.launch_script,
         batocera=s.batocera,
@@ -156,10 +161,11 @@ def _print_source(spec: str, installers: Path) -> None:
     print(f"{src.id}  ({src.root}, {src.platform} build"
           + (f"; also has {', '.join(p for p in src.platforms if p != src.platform)}" if len(src.platforms) > 1 else "")
           + ")")
-    for kind, inst in [("base", src.base), *(("dlc", d) for d in src.dlcs)]:
+    for kind, inst in [("base", src.base), *(("dlc", d) for d in src.dlcs), *(("patch", p) for p in src.patches)]:
         parts = f" + {len(inst.parts)} .bin" if inst.parts else ""
-        skipped = kind == "dlc" and (not s.dlc or inst.exe.name in s.exclude_dlc)
-        print(f"  {kind:4}  {inst.name}  v{inst.version or '?'}  build {inst.build or '?'}  "
+        skipped = (kind == "dlc" and (not s.dlc or inst.exe.name in s.exclude_dlc)
+                   or kind == "patch" and (not s.patches or inst.exe.name in s.exclude_patches))
+        print(f"  {kind:5}  {inst.name}  v{inst.version or '?'}  build {inst.build or '?'}  "
               f"[{inst.exe.name}{parts}, {inst.size / 2**30:.1f} GiB]{'  (skipped)' if skipped else ''}")
     if GameSettings.path(src.root).is_file():
         print(f"  settings: {GameSettings.path(src.root).name}")

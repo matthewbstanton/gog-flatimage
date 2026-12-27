@@ -30,6 +30,8 @@ class GameSettings:
     perms: list[str] = field(default_factory=lambda: list(DEFAULT_PERMS))
     dlc: bool = True
     exclude_dlc: list[str] = field(default_factory=list)  # DLC installer file names to skip
+    patches: bool = True
+    exclude_patches: list[str] = field(default_factory=list)  # patch file names to skip
     platform: str | None = None           # Steam games: "windows" / "linux" build (default: what Steam installed)
     launch_script: bool = False           # also write a plain <Game>.sh next to the image
     batocera: bool = False                # also write dist/batocera/<Game>.sh + .sh.keys (Batocera Ports)
@@ -43,6 +45,7 @@ class GameSettings:
         """Order-insensitive lists, so equal settings compare equal."""
         self.perms = sorted(set(self.perms))
         self.exclude_dlc = sorted(set(self.exclude_dlc))
+        self.exclude_patches = sorted(set(self.exclude_patches))
         return self
 
     @staticmethod
@@ -92,7 +95,7 @@ class GameSettings:
         ]
         for f in fields(self):
             value = getattr(self, f.name)
-            if value is None or (f.name == "exclude_dlc" and not value):
+            if value is None or (f.name in ("exclude_dlc", "exclude_patches") and not value):
                 continue
             if isinstance(value, bool):
                 value = "true" if value else "false"

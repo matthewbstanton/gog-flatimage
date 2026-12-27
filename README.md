@@ -46,7 +46,8 @@ Already built a game? Building it again asks before replacing the image. Choose
 
 1. **Add a game.** Make a folder for it in `installers/` and copy in the GOG
    files: the setup `.exe` with all its `.bin` files, or the Linux `.sh`. DLC
-   installers go in a `dlc` folder inside it.
+   installers go in a `dlc` folder inside it, and GOG patches in a `patch` folder.
+   **Create Installer Project** in the UI makes the game folder with both of these inside.
 2. **Open the UI.** Double-click `gog-flatimage-ui.sh` in the project folder
    (choose "Run" if your file manager asks), or run
    `~/source/gog-flatimage/gog-flatimage-ui.sh`. A GTK warning in the terminal is harmless.
@@ -113,10 +114,13 @@ installers/
     <game>_<ver>_<build>.sh                     or a Linux installer
     dlc/                        optional (dlcs/ and DLC/ also work)
       setup_<dlc>_....exe / <dlc>_....sh
+    patch/                      optional (patches/ also works), Windows only
+      patch_<game>_<from>_(<build>)_to_<to>_(<build>).exe
     gog-flatimage.properties    optional, see "Per-game settings"
 ```
 
 - **Windows installers** run silently under Proton (base game first, then each DLC) into a Wine prefix inside the image.
+- **Patches** in `patch/` run right after the base game (before DLC), in file name order. Tick off any you don't want.
 - **Linux installers** aren't run. The game files are unpacked straight from the installer's embedded archive, keeping file permissions, and the game runs natively. The UI tags these games "Linux".
 - **Both kinds in one folder:** the UI tags it "Win + Linux" and offers a **Build** choice (`--platform windows|linux`). The default is Windows.
 - **Several installers at the top level:** the largest is the base game, and the others are installed after it like DLC.
@@ -181,6 +185,7 @@ Build options. The ones marked *saved* can also come from the game's settings fi
 | `--compression-level 0-9` | DwarFS level for the game layer; lower builds faster (default: 7). *saved* |
 | `--perms gpu,xorg,...` | FlatImage permissions (default: all). *saved* |
 | `--dlc` / `--no-dlc` | install the DLC in `dlc/` (default: yes). *saved* |
+| `--patches` / `--no-patches` | install the patches in `patch/` (default: yes). *saved* |
 | `--launch-script`, `--batocera` | also write launch scripts (default: no); see [Launch scripts](#launch-scripts). *saved* |
 | `--save` | write the merged options back to the settings file |
 | `-o DIR`, `--work-dir DIR` | output dir (default: `dist`) and scratch dir (default: `build`) |
@@ -220,6 +225,8 @@ launch_script = true
 | `perms` | comma-separated subset of `audio dbus_system dbus_user dev gpu home input media network optical shm udev usb wayland xorg` (default: all) |
 | `dlc` | `false` skips all DLC |
 | `exclude_dlc` | comma-separated DLC installer file names to skip |
+| `patches` | `false` skips all patches |
+| `exclude_patches` | comma-separated patch file names to skip |
 | `launch_script`, `batocera` | `true` writes the launch scripts below |
 
 ## Choosing Proton

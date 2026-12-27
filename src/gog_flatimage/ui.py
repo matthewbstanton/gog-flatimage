@@ -41,6 +41,7 @@ class EmptyProject:
     id: str
     platforms: tuple[str, ...] = ()
     dlcs: list = field(default_factory=list)
+    patches: list = field(default_factory=list)
 
     @property
     def display_name(self) -> str:
@@ -166,6 +167,10 @@ class OptionsPanel(Gtk.Box):
         self.dlc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.append(self.dlc_box)
 
+        self.append(self._section("Patches"))
+        self.patch_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.append(self.patch_box)
+
         advanced = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=6)
         advanced.append(self._section("Permissions"))
         perms = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4,
@@ -188,6 +193,7 @@ class OptionsPanel(Gtk.Box):
         buttons.append(self.save_btn)
         self.append(buttons)
         self.dlc_checks: dict[str, Gtk.CheckButton] = {}
+        self.patch_checks: dict[str, Gtk.CheckButton] = {}
         self.set_sensitive(False)
 
     def _has_platform_choice(self) -> bool:
@@ -266,7 +272,9 @@ class OptionsPanel(Gtk.Box):
             self.warning.set_visible(False)
         else:
             kind = "Linux installer (runs natively)" if src.platform == "linux" else "Windows installer"
-            self.subheading.set_label(f"{src.root}\nv{src.version} · {len(src.dlcs)} DLC · "
+            patches = f"{len(src.patches)} patch{'es' if len(src.patches) != 1 else ''} · " if src.patches else ""
+            version = f"v{src.base.version}" if src.base.version else f"build {src.base.build or '?'}"
+            self.subheading.set_label(f"{src.root}\n{version} · {len(src.dlcs)} DLC · {patches}"
                                       f"{src.size / 2**30:.1f} GiB of installers · {kind}")
             self.warning.set_visible(False)
 
@@ -311,12 +319,29 @@ class OptionsPanel(Gtk.Box):
             none.add_css_class("dim-label")
             self.dlc_box.append(none)
 
+        while (child := self.patch_box.get_first_child()) is not None:
+            self.patch_box.remove(child)
+        self.patch_checks = {}
+        for p in [] if isinstance(src, SteamSource) else src.patches:
+            check = Gtk.CheckButton(label=p.name.title(), active=s.patches and p.exe.name not in s.exclude_patches,
+                                    tooltip_text=p.exe.name)
+            self.patch_checks[p.exe.name] = check
+            self.patch_box.append(check)
+        if not self.patch_checks:
+            text = ("Steam keeps the game up to date" if isinstance(src, SteamSource)
+                    else "No patches in patch/")
+            none = Gtk.Label(label=text, xalign=0)
+            none.add_css_class("dim-label")
+            self.patch_box.append(none)
+
     def current(self) -> GameSettings | None:
         if self.src is None:
             return None
         level = self.compression.get_selected()
         excluded = [name for name, c in self.dlc_checks.items() if not c.get_active()]
         all_off = bool(self.dlc_checks) and len(excluded) == len(self.dlc_checks)
+        excluded_patches = [name for name, c in self.patch_checks.items() if not c.get_active()]
+        patches_off = bool(self.patch_checks) and len(excluded_patches) == len(self.patch_checks)
         return GameSettings(
             name=self.name.get_text().strip() or None,
             proton=self.proton_values[self.proton.get_selected()] if self.proton_values else None,
@@ -326,6 +351,8 @@ class OptionsPanel(Gtk.Box):
             perms=[p for p, c in self.perm_checks.items() if c.get_active()],
             dlc=not all_off,
             exclude_dlc=[] if all_off else excluded,
+            patches=not patches_off,
+            exclude_patches=[] if patches_off else excluded_patches,
             platform=self._chosen_platform(),
             launch_script=self.launch_script.get_active(),
             batocera=self.batocera.get_active(),
@@ -556,7 +583,8 @@ class Window(Gtk.ApplicationWindow):
             folder = self.root / name
             existed = folder.is_dir()
             try:
-                (folder / "dlc").mkdir(parents=True, exist_ok=True)
+                for sub in ("dlc", "patch"):
+                    (folder / sub).mkdir(parents=True, exist_ok=True)
             except OSError as e:
                 error.set_label(f"Could not create the folder: {e.strerror}")
                 error.set_visible(True)
@@ -576,7 +604,7 @@ class Window(Gtk.ApplicationWindow):
                          wrap_mode=Pango.WrapMode.CHAR, max_width_chars=60)
         path.add_css_class("monospace")
         hint = Gtk.Label(label="Add your GOG installer files into this folder, then press ⟳ to rescan.\n"
-                               "DLC installers go in the dlc/ subfolder inside it.", xalign=0, wrap=True)
+                               "DLC installers go in the dlc/ subfolder inside it, and GOG patches in patch/.", xalign=0, wrap=True)
         open_btn = Gtk.Button(label="Open Folder")
         open_btn.connect("clicked", lambda _b: Gtk.FileLauncher(file=Gio.File.new_for_path(str(folder)))
                          .launch(win, None, None))

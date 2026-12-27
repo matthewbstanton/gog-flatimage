@@ -46,6 +46,8 @@ class BuildOptions:
     perms: list[str] = field(default_factory=lambda: list(DEFAULT_PERMS))
     include_dlc: bool = True
     exclude_dlc: list[str] = field(default_factory=list)  # DLC installer file names to skip
+    include_patches: bool = True
+    exclude_patches: list[str] = field(default_factory=list)  # patch file names to skip
     platform: str | None = None  # Steam games: "windows" / "linux" (default: the installed build)
     launch_script: bool = False  # also write a plain <Game>.sh next to the image
     batocera: bool = False  # also write dist/batocera/<Game>.sh + .sh.keys for Batocera's Ports
@@ -64,6 +66,12 @@ def selected_dlcs(src: GameSource | SteamSource, opts: BuildOptions) -> list:
     if not opts.include_dlc or isinstance(src, SteamSource):
         return []
     return [d for d in src.dlcs if d.exe.name not in opts.exclude_dlc]
+
+
+def selected_patches(src: GameSource | SteamSource, opts: BuildOptions) -> list:
+    if not opts.include_patches or isinstance(src, SteamSource):
+        return []
+    return [p for p in src.patches if p.exe.name not in opts.exclude_patches]
 
 
 def container_env(umu_id: str, store: str = "gog", sdl_input: bool = True) -> dict[str, str]:
@@ -152,11 +160,13 @@ def install(img: FlatImage, src: GameSource, opts: BuildOptions, logs: Path) -> 
     _prepare(img, opts, "umu-default", "gog")
     img.bind("ro", src.root, INSTALLERS_MNT)
 
-    installers = [src.base, *selected_dlcs(src, opts)]
+    patches = selected_patches(src, opts)
+    installers = [src.base, *patches, *selected_dlcs(src, opts)]
     drive_c = _host(img, f"{COMPAT}/pfx/drive_c")
     for n, inst in enumerate(installers, 1):
         rel = inst.exe.relative_to(src.root).as_posix()
-        log.info("[%d/%d] Installing %s", n, len(installers), inst.exe.name)
+        log.info("[%d/%d] %s %s", n, len(installers), "Patching with" if inst in patches else "Installing",
+                 inst.exe.name)
         win_log = f"gog-install-{n}.log"
         rc = img.exec(LAUNCHER, "--proton", f"{INSTALLERS_MNT}/{rel}", *INNO_SILENT,
                       f"/DIR={GAMES_WIN}\\{src.id}", f"/LOG=C:\\{win_log}", check=False)
@@ -208,6 +218,7 @@ def package(img: FlatImage, src: GameSource | SteamSource, opts: BuildOptions, p
         "platform": "linux" if linux else "windows",
         "version": src.version,
         "dlcs": [d.name for d in selected_dlcs(src, opts)],
+        "patches": [p.name for p in selected_patches(src, opts)],
         "proton": proton_version(proton_dir),
         "game_dir": game_dir_c,
         "exe": info.exe,
