@@ -207,6 +207,7 @@ Build options. The ones marked *saved* can also come from the game's settings fi
 | `--dlc` / `--no-dlc` | install the DLC in `dlc/` (default: yes). *saved* |
 | `--patches` / `--no-patches` | install the patches in `patch/` (default: yes). *saved* |
 | `--launch-script`, `--batocera` | also write launch scripts (default: no); see [Launch scripts](#launch-scripts). *saved* |
+| `--hex-patch FILE:OFFSET:ORIGINAL:NEW` | write bytes into the installed game; repeat for several (see [Hex patches](#hex-patches)). *saved* |
 | `--virtual-keyboard`, `--virtual-keyboard-combo l3+r3` | add the [on-screen keyboard](#on-screen-keyboard) and choose the buttons that show it (default: no, `l3+r3`). *saved* |
 | `--save` | write the merged options back to the settings file |
 | `-o DIR`, `--work-dir DIR` | output dir (default: `dist`) and scratch dir (default: `build`) |
@@ -250,6 +251,7 @@ launch_script = true
 | `patches` | `false` skips all patches |
 | `exclude_patches` | comma-separated patch file names to skip |
 | `launch_script`, `batocera` | `true` writes the launch scripts below |
+| `hex_patches` | comma-separated `file:offset:original:new` patches (see [Hex patches](#hex-patches)) |
 | `virtual_keyboard`, `virtual_keyboard_combo` | `true` adds the on-screen keyboard; the combo shows it (default: `l3+r3`) |
 
 ## Choosing Proton
@@ -289,6 +291,25 @@ Start** quits the game and returns to EmulationStation, like emulated games.
 **On Batocera:** copy `batocera/<Game>.sh`, its `.sh.keys` and the `.flatimage`
 into `/userdata/roms/ports/`, then use *Main menu → Game settings → Update
 gamelists*. The game appears under **Ports**.
+
+## Hex patches
+
+Some games need a byte changed in one of their files, the kind of fix a forum post
+gives as "open FFVII.exe in a hex editor and change offset 0x44E80 from 48 to C3".
+The **Hex patches** section in the UI does this at build time, so the image is
+built with the fix. Each row is:
+
+| column | |
+|---|---|
+| **File** | relative to the game folder, e.g. `FFVII.exe` or `x64/Game.exe`; case doesn't matter |
+| **Offset** | always hex, `0x` optional (`0x44E80` or `44E80`) |
+| **Original** | optional: the bytes the guide says are there (`48`). When set, the build stops if the file holds anything else, which means the patch is for a different version of the game |
+| **New** | the bytes to write (`C3`); several are fine, e.g. `90 90 90`, as long as Original has the same count |
+
+- **When:** patches are written after the installers, patches and DLC have run, into the copy inside the image; the files in your installers folder are never changed.
+- **Mistakes:** a row with a mistake turns red (hover to see why), and the build stops before installing anything.
+- **Saved form:** in the settings file a patch is `file:offset:original:new`, e.g. `hex_patches = FFVII.exe:0x44E80:48:C3`, or `--hex-patch FFVII.exe:0x44E80:48:C3` on the command line.
+- **Rebuilds:** an install reused from an earlier failed build is patched again, which is harmless, but a patch you remove is only undone by **Reinstall**.
 
 ## On-screen keyboard
 

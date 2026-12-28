@@ -39,6 +39,7 @@ class GameSettings:
     batocera_xbox_name: bool = True       # Batocera script names Xbox pads "Xbox One Controller" for SDL
     sdl_input: bool = True                # Windows games: Proton reads controllers through SDL (PROTON_PREFER_SDL)
     virtual_keyboard: bool = False        # on-screen keyboard (gamepad-osk) in the image, shown by a pad combo
+    hex_patches: list[str] = field(default_factory=list)  # file:offset:original:new, see hexpatch.py
     virtual_keyboard_combo: str | None = None  # its show/hide combo, e.g. l3+r3 (default: osk.DEFAULT_COMBO)
 
     def __post_init__(self) -> None:
@@ -99,7 +100,7 @@ class GameSettings:
         ]
         for f in fields(self):
             value = getattr(self, f.name)
-            if value is None or (f.name in ("exclude_dlc", "exclude_patches", "launchers") and not value):
+            if value is None or (f.name in ("exclude_dlc", "exclude_patches", "launchers", "hex_patches") and not value):
                 continue
             if isinstance(value, bool):
                 value = "true" if value else "false"

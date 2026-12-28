@@ -56,6 +56,10 @@ def _add_build_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--virtual-keyboard-combo", metavar="BUTTONS",
                    help=f"buttons that show/hide the on-screen keyboard, e.g. l3+r3 or guide+a "
                         f"(default: {DEFAULT_COMBO})")
+    p.add_argument("--hex-patch", action="append", metavar="FILE:OFFSET:ORIGINAL:NEW",
+                   help="write bytes into the installed game, e.g. FFVII.exe:0x44E80:48:C3 (offset in hex; "
+                        "ORIGINAL may be empty, else the build stops if the file holds other bytes). Repeat for "
+                        "several; replaces the saved list")
     p.add_argument("--save", action="store_true", help="remember these options in the game's properties file")
     p.add_argument("--keep-work", action="store_true", help="keep the work dir after a successful build")
     p.add_argument("--reinstall", action="store_true", help="rerun the installers even if a previous install exists")
@@ -79,6 +83,7 @@ def _merge(a: argparse.Namespace, folder: Path, single: bool) -> GameSettings:
         "batocera_xbox_name": a.batocera_xbox_name,
         "sdl_input": a.sdl_input,
         "virtual_keyboard": a.virtual_keyboard,
+        "hex_patches": a.hex_patch,
         "virtual_keyboard_combo": a.virtual_keyboard_combo,
     }
     if single:
@@ -114,6 +119,7 @@ def _options(a: argparse.Namespace, s: GameSettings) -> BuildOptions:
         virtual_keyboard_combo=s.virtual_keyboard_combo or DEFAULT_COMBO,
         exe=s.exe,
         launchers=s.launchers,
+        hex_patches=s.hex_patches,
         args=shlex.split(s.args) if s.args is not None else None,
         name=s.name,
         keep_work=a.keep_work,
@@ -191,6 +197,8 @@ def _print_source(spec: str, installers: Path) -> None:
                    or kind == "patch" and (not s.patches or inst.exe.name in s.exclude_patches))
         print(f"  {kind:5}  {inst.name}  v{inst.version or '?'}  build {inst.build or '?'}  "
               f"[{inst.exe.name}{parts}, {inst.size / 2**30:.1f} GiB]{'  (skipped)' if skipped else ''}")
+    for spec in s.hex_patches:
+        print(f"  hex patch  {spec}")
     if GameSettings.path(src.root).is_file():
         print(f"  settings: {GameSettings.path(src.root).name}")
 

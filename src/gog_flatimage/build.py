@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from .discover import FolderSource, GameSource, discover
 from .launch_script import write_batocera_script, write_launch_script
 from .gog_linux import extract_game
+from .hexpatch import apply_patch, parse_patches
 from .osk import DEFAULT_COMBO, OSK_BIN, OSK_CONFIG, ensure_osk, osk_config
 from .flatimage import ALL_PERMS, DEFAULT_DISTRO, DEFAULT_VERSION, FlatImage, image_cmd
 from .gameinfo import GameInfo, guess_linux_exe, find_exes, launcher_names, read_game_info
@@ -60,6 +61,7 @@ class BuildOptions:
     virtual_keyboard_combo: str = DEFAULT_COMBO
     exe: str | None = None
     launchers: list[str] = field(default_factory=list)  # several exes, each with its own launch scripts
+    hex_patches: list[str] = field(default_factory=list)  # file:offset:original:new, written after install
     args: list[str] | None = None
     name: str | None = None
     keep_work: bool = False
@@ -225,6 +227,8 @@ def package(img: FlatImage, src: Source, opts: BuildOptions, proton_dir: Path) -
     if not game_dir.is_dir() or not any(game_dir.iterdir()):
         raise BuildError(f"installer produced no files in {game_dir}; rerun with --reinstall")
 
+    for patch in parse_patches(opts.hex_patches):
+        log.info("Hex patch %s: %s", patch, "applied" if apply_patch(game_dir, patch) else "already applied")
     linux = src.effective_platform == "linux"
     exes = opts.launchers
     if isinstance(src, FolderSource):
@@ -272,6 +276,7 @@ def package(img: FlatImage, src: Source, opts: BuildOptions, proton_dir: Path) -
         "args": info.args,
         "workdir": info.workdir,
         # The first one is the default; `./Game.flatimage --game NAME` starts another.
+        "hex_patches": opts.hex_patches,
         "launchers": [{"name": t.name, "exe": t.exe, "args": t.args, "workdir": t.workdir} for t in launchers],
     }, indent=2).encode())
 
@@ -350,6 +355,7 @@ def _build_locked(src: Source, opts: BuildOptions) -> Path:
             src = SteamSource(src.game, src.root, opts.platform)
         elif opts.platform != src.platform:
             src = discover(src.root, src.id, opts.platform)
+    parse_patches(opts.hex_patches)  # a typo should fail now, not after a long install
     flavor = f"{src.kind}-{src.effective_platform}"
     proton_dir = ensure_proton(opts.proton)
     runtime = ensure_runtime(proton_dir, opts.fim_version, opts.distro, opts.rebuild_runtime)

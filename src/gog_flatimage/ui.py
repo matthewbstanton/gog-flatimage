@@ -23,6 +23,7 @@ from gi.repository import Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 from .discover import FolderSource, GameSource, discover, is_game_folder  # noqa: E402
 from .flatimage import ALL_PERMS  # noqa: E402
 from .gameinfo import find_exes  # noqa: E402
+from .hexpatch import parse_patch  # noqa: E402
 from .osk import DEFAULT_COMBO  # noqa: E402
 from .proton import cached_ge_versions, find_installed_protons, list_ge_releases  # noqa: E402
 from .settings import GameSettings  # noqa: E402
@@ -31,6 +32,9 @@ from .util import BuildError  # noqa: E402
 
 APP_ID = "org.bstanton.GogFlatimage"
 COMPRESSION = ["Default (7)", *(str(i) for i in range(10))]
+# Hex patch columns: header, placeholder hint, width.
+HEX_COLUMNS = [("File", "path in game folder", 16), ("Offset (hex)", "0x…", 10),
+               ("Original (optional)", "hex bytes", 10), ("New", "hex bytes", 10)]
 LOG_MAX_LINES = 5000
 
 
@@ -195,8 +199,19 @@ class OptionsPanel(Gtk.Box):
         self.dlc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.patch_section = self._section("Patches")
         self.patch_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.hex_hint = Gtk.Label(
+            xalign=0, wrap=True,
+            label="Bytes written into the installed game's files at build time, such as a community crash fix. "
+                  "The file is relative to the game folder and the offset is hex. Original is optional: when it's "
+                  "set, the build stops if the file holds other bytes there (another version of the game).")
+        self.hex_hint.add_css_class("dim-label")
+        self.hex_grid = Gtk.Grid(column_spacing=6, row_spacing=4)
+        self.hex_rows: list[tuple[Gtk.Entry, ...]] = []
+        add_hex = Gtk.Button(label="Add hex patch", halign=Gtk.Align.START)
+        add_hex.connect("clicked", lambda _b: self._add_hex_row(""))
         for w in (self.launcher_section, self.launcher_hint, self.launcher_box,
-                  self.dlc_section, self.dlc_box, self.patch_section, self.patch_box):
+                  self.dlc_section, self.dlc_box, self.patch_section, self.patch_box,
+                  self._section("Hex patches"), self.hex_hint, self.hex_grid, add_hex):
             self.append(w)
 
         advanced = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=6)
@@ -365,6 +380,11 @@ class OptionsPanel(Gtk.Box):
             none.add_css_class("dim-label")
             self.dlc_box.append(none)
 
+        self.hex_rows = []
+        for spec in s.hex_patches:
+            self._add_hex_row(spec)
+        self._render_hex()
+
         while (child := self.patch_box.get_first_child()) is not None:
             self.patch_box.remove(child)
         self.patch_checks = {}
@@ -379,6 +399,55 @@ class OptionsPanel(Gtk.Box):
             none = Gtk.Label(label=text, xalign=0)
             none.add_css_class("dim-label")
             self.patch_box.append(none)
+
+    def _add_hex_row(self, spec: str) -> None:
+        parts = spec.rsplit(":", 3) if spec.count(":") >= 3 else [spec, "", "", ""]
+        row = tuple(Gtk.Entry(text=text.strip(), placeholder_text=hint, width_chars=width, hexpand=i == 0)
+                    for i, (text, (_, hint, width)) in enumerate(zip(parts, HEX_COLUMNS)))
+        for entry in row:
+            entry.connect("changed", lambda _e, r=row: self._check_hex_row(r))
+        self.hex_rows.append(row)
+        self._render_hex()
+        self._check_hex_row(row)
+
+    def _remove_hex_row(self, row: tuple[Gtk.Entry, ...]) -> None:
+        self.hex_rows.remove(row)
+        self._render_hex()
+
+    def _render_hex(self) -> None:
+        while (child := self.hex_grid.get_first_child()) is not None:
+            self.hex_grid.remove(child)
+        if not self.hex_rows:
+            return
+        for col, (header, _, _) in enumerate(HEX_COLUMNS):
+            label = Gtk.Label(label=header, xalign=0)
+            label.add_css_class("dim-label")
+            self.hex_grid.attach(label, col, 0, 1, 1)
+        for i, row in enumerate(self.hex_rows, 1):
+            for col, entry in enumerate(row):
+                self.hex_grid.attach(entry, col, i, 1, 1)
+            remove = Gtk.Button(icon_name="list-remove-symbolic", tooltip_text="Remove this patch")
+            remove.connect("clicked", lambda _b, r=row: self._remove_hex_row(r))
+            self.hex_grid.attach(remove, len(HEX_COLUMNS), i, 1, 1)
+
+    @staticmethod
+    def _hex_spec(row: tuple[Gtk.Entry, ...]) -> str:
+        texts = [e.get_text().strip() for e in row]
+        return ":".join(texts) if any(texts) else ""
+
+    def _check_hex_row(self, row: tuple[Gtk.Entry, ...]) -> None:
+        error = None
+        if spec := self._hex_spec(row):
+            try:
+                parse_patch(spec)
+            except ValueError as e:
+                error = str(e)
+        for entry in row:
+            if error:
+                entry.add_css_class("error")
+            else:
+                entry.remove_css_class("error")
+            entry.set_tooltip_text(error)
 
     def _fill_launchers(self, src, s: GameSettings) -> None:
         while (child := self.launcher_box.get_first_child()) is not None:
@@ -421,6 +490,7 @@ class OptionsPanel(Gtk.Box):
             proton=self.proton_values[self.proton.get_selected()] if self.proton_values else None,
             exe=None if isinstance(self.src, FolderSource) else self.exe.get_text().strip() or None,
             launchers=self._launchers(),
+            hex_patches=[spec for row in self.hex_rows if (spec := self._hex_spec(row))],
             args=self.args.get_text().strip() if self.args_override.get_active() else None,
             compression_level=None if level == 0 else level - 1,
             perms=[p for p, c in self.perm_checks.items() if c.get_active()],

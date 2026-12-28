@@ -51,6 +51,7 @@ src/gog_flatimage/
   proton.py        GE-Proton releases/downloads, installed-Proton detection, umu-id lookup
   gameinfo.py      goggame-*.info parsing; exe guessing (Windows and Linux)
   launch_script.py optional <Game>.sh and Batocera <Game>.sh + .sh.keys
+  hexpatch.py      per-game byte patches (file:offset:original:new) written into the installed game
   osk.py           optional on-screen keyboard (gamepad-osk release binary, pinned and digest-verified)
   bundle.py        `bundle` command / build-bundle.sh: the tool itself as dist/gog-flatimage.flatimage
   data/gog-launch  launcher that runs *inside* the image (boot command)
@@ -68,7 +69,7 @@ src/gog_flatimage/
    - **GOG Linux:** `install_gog_linux()` extracts into `/opt/gog/linux/<id>`.
    - **Steam:** `install_steam()` copies the folder (after `download_depot` if the other platform was chosen).
    - **Installed files:** `install_folder()` copies the folder into a fresh prefix.
-4. **Package:** `package()` works out the launch targets, writes `/opt/gog/game.json` and the env, cleans temp files and runs `fim-layer commit binary`.
+4. **Package:** `package()` writes the `hex_patches` (`hexpatch.apply_patch`; already-patched bytes are skipped, other unexpected bytes stop the build), works out the launch targets, writes `/opt/gog/game.json` and the env, cleans temp files and runs `fim-layer commit binary`.
 5. **Output:** move to `dist/`, and optionally write launch scripts.
 
 **Several launch targets:** the `launchers` setting (exes relative to the game dir; for a `FolderSource` it defaults to every exe in the folder, `gameinfo.find_exes`) gives `game.json` a `launchers` list. Its top-level `exe`/`args`/`workdir` mirror the first entry, so older readers still work. `gog-launch --game NAME|N` picks an entry, and each launcher gets its own scripts passing `--game`. With one launcher nothing changes: no `--game`, and the script is named after the game.
