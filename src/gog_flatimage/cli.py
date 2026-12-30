@@ -46,8 +46,8 @@ def _add_build_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--batocera", action=argparse.BooleanOptionalAction,
                    help="also write a Batocera launch script + .keys in <output>/batocera/ (default: no)")
     p.add_argument("--batocera-xbox-name", action=argparse.BooleanOptionalAction,
-                   help="in the Batocera script, name Xbox controllers \"Xbox One Controller\" so games such as "
-                        "Hollow Knight map their buttons right (default: yes)")
+                   help="in the Batocera script, name Xbox controllers \"Xbox One Controller\" with a fixed button "
+                        "layout, for games such as Hollow Knight (default: no, Batocera's own mapping is used)")
     p.add_argument("--sdl-input", action=argparse.BooleanOptionalAction,
                    help="Windows games: have Proton read controllers through SDL, for games that ignore the pad "
                         "(default: yes)")

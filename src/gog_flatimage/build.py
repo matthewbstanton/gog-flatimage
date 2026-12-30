@@ -56,7 +56,7 @@ class BuildOptions:
     platform: str | None = None  # Steam games: "windows" / "linux" (default: the installed build)
     launch_script: bool = False  # also write a plain <Game>.sh next to the image
     batocera: bool = False  # also write dist/batocera/<Game>.sh + .sh.keys for Batocera's Ports
-    batocera_xbox_name: bool = True  # the Batocera script renames Xbox pads so Unity games map them right
+    batocera_xbox_name: bool = False  # the Batocera script renames Xbox pads so Unity games map them right
     sdl_input: bool = True  # Proton reads controllers through SDL instead of hidraw (PROTON_PREFER_SDL)
     virtual_keyboard: bool = False  # add the on-screen keyboard (osk.py), shown with virtual_keyboard_combo
     virtual_keyboard_combo: str = DEFAULT_COMBO

@@ -36,7 +36,7 @@ class GameSettings:
     platform: str | None = None           # "windows" / "linux" build when there is a choice (Steam: what Steam installed)
     launch_script: bool = False           # also write a plain <Game>.sh next to the image
     batocera: bool = False                # also write dist/batocera/<Game>.sh + .sh.keys (Batocera Ports)
-    batocera_xbox_name: bool = True       # Batocera script names Xbox pads "Xbox One Controller" for SDL
+    batocera_xbox_name: bool = False      # Batocera script names Xbox pads "Xbox One Controller" (fixed layout) for SDL
     sdl_input: bool = True                # Windows games: Proton reads controllers through SDL (PROTON_PREFER_SDL)
     virtual_keyboard: bool = False        # on-screen keyboard (gamepad-osk) in the image, shown by a pad combo
     hex_patches: list[str] = field(default_factory=list)  # file:offset:original:new, see hexpatch.py

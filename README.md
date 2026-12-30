@@ -256,6 +256,7 @@ launch_script = true
 | `patches` | `false` skips all patches |
 | `exclude_patches` | comma-separated patch file names to skip |
 | `launch_script`, `batocera` | `true` writes the launch scripts below |
+| `batocera_xbox_name` | `true` names Xbox pads "Xbox One Controller" in the Batocera script, for games such as Hollow Knight (default: `false`) |
 | `hex_patches` | comma-separated `file:offset:original:new` patches (see [Hex patches](#hex-patches)) |
 | `virtual_keyboard`, `virtual_keyboard_combo` | `true` adds the on-screen keyboard; the combo shows it (default: `l3+r3`) |
 
@@ -297,6 +298,12 @@ To add launch scripts to an image you've already built, build it again and choos
 
 The `.sh.keys` file is Batocera's controller mapping for that script: **Hotkey +
 Start** quits the game and returns to EmulationStation, like emulated games.
+
+The game gets Batocera's own controller mapping, so any controller you've set up
+in EmulationStation works as it does elsewhere. Games such as Hollow Knight only
+recognise Xbox pads by name and jumble their buttons otherwise: for those, tick
+**Name Xbox controllers "Xbox One Controller"** (`batocera_xbox_name = true`).
+It gives every Xbox pad a fixed Xbox button layout, so leave it off for other games.
 
 **On Batocera:** copy `batocera/<Game>.sh`, its `.sh.keys` and the `.flatimage`
 into `/userdata/roms/ports/`, then use *Main menu → Game settings → Update

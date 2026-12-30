@@ -138,7 +138,9 @@ class OptionsPanel(Gtk.Box):
         self.batocera_xbox_name = Gtk.CheckButton(
             label="Name Xbox controllers “Xbox One Controller”",
             tooltip_text="Batocera calls Xbox pads “Microsoft Xbox Controller”, which games such as Hollow Knight "
-                         "don't recognise, so their buttons come out jumbled. The script renames them for the game")
+                         "don't recognise, so their buttons come out jumbled. The script renames them for the game, "
+                         "with a fixed Xbox button layout. Leave it off for other games: they use Batocera's mapping, "
+                         "which suits any controller")
         self.batocera.bind_property("active", self.batocera_xbox_name, "sensitive",
                                     GObject.BindingFlags.SYNC_CREATE)
         self.sdl_input = Gtk.CheckButton(

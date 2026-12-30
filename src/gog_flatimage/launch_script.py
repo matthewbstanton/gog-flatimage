@@ -96,7 +96,7 @@ def write_launch_script(image: Path, display_name: str, game: str | None = None)
     return script
 
 
-def write_batocera_script(image: Path, display_name: str, xbox_name: bool = True, game: str | None = None) -> Path:
+def write_batocera_script(image: Path, display_name: str, xbox_name: bool = False, game: str | None = None) -> Path:
     script = image.parent / "batocera" / script_name(display_name)
     keys = script.with_name(script.name + ".keys")
     _write(script, BATOCERA, image, display_name, game, keys=keys.name, sdl_config=SDL_CONFIG if xbox_name else "")
