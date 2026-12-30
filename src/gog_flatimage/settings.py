@@ -33,7 +33,7 @@ class GameSettings:
     exclude_dlc: list[str] = field(default_factory=list)  # DLC installer file names to skip
     patches: bool = True
     exclude_patches: list[str] = field(default_factory=list)  # patch file names to skip
-    platform: str | None = None           # Steam games: "windows" / "linux" build (default: what Steam installed)
+    platform: str | None = None           # "windows" / "linux" build when there is a choice (Steam: what Steam installed)
     launch_script: bool = False           # also write a plain <Game>.sh next to the image
     batocera: bool = False                # also write dist/batocera/<Game>.sh + .sh.keys (Batocera Ports)
     batocera_xbox_name: bool = True       # Batocera script names Xbox pads "Xbox One Controller" for SDL

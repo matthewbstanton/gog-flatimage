@@ -11,7 +11,7 @@ Batocera box, and it still runs.
 ![The builder with Hollow Knight selected: a list of games on the left, the game's options on the right, and Build buttons at the bottom](docs/screenshots/main.png)
 
 - **One file per game.** Everything the game needs is inside it: its own Linux userland, the game and, for Windows games, [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) with a Wine prefix that's already set up. It's a [FlatImage](https://github.com/flatimage/flatimage), so you run it like any program.
-- **Windows and Linux games.** GOG `setup_*.exe` installers run silently under Proton at build time. GOG Linux `.sh` installers are unpacked and run natively. Installed Steam games that are DRM-free work too, and so does a folder of already-installed Windows game files.
+- **Windows and Linux games.** GOG `setup_*.exe` installers run silently under Proton at build time. GOG Linux `.sh` installers are unpacked and run natively. Installed Steam games that are DRM-free work too, and so does a folder of already-installed Windows or Linux game files.
 - **DLC included.** Put the DLC installers in a `dlc` folder and they're installed into the same image. Tick off any you don't want.
 - **Point and click.** The GTK app lists your games, remembers each game's options and builds a whole queue while you do something else. Everything it does also works from the command line.
 - **Ready for your launcher.** It can write a launch script for each game, or a Batocera script with controller mapping so the game appears under **Ports**.
@@ -130,9 +130,10 @@ installers/
 
 ### Installed game files (and collections)
 
-A folder that holds an already-installed Windows game, its files rather than an
-installer, is packaged as it is: the whole folder is copied into the image's
-Wine prefix and nothing is installed. The UI tags it "Game files".
+A folder that holds an already-installed game, its files rather than an installer,
+is packaged as it is: the whole folder is copied into the image and nothing is
+installed. A Windows game goes into the image's Wine prefix, and a Linux game runs
+natively. The UI tags it "Game files" (or "Game files · Linux", or "Game files · Win + Linux" when it has both).
 
 ```
 installers/
@@ -143,6 +144,8 @@ installers/
 ```
 
 - **Detection:** a folder counts as installed game files when it has a `.dll` at the top level, or when it has no installers at the top level and an `.exe` in some subfolder other than `dlc/` or `patch/`. Folders with GOG installers are unaffected.
+- **Linux games:** a folder with no installers but a Linux program (an executable ELF file, not a `.so` library, or an executable `.sh` script) at the top level is an installed Linux game. Every Linux program and script in it is listed under **Executables**, the same way. A script must be executable (`chmod +x`) to be listed.
+- **Both:** a folder can have both, for example a Linux port with the Windows game's files in a subfolder. Windows is the default; pick Linux under **Build** in the UI (or `--platform linux`), and the list of programs switches to match.
 - **Several games in one image:** the UI lists every exe under **Executables**. Each checked one is a game in the image and gets its own launch scripts, named after the exe (`FINAL FANTASY II.sh`, and so on). By default every exe is checked; uncheck helpers such as redistributable installers. The first checked exe starts when the image is run directly; the others start with `--game` (see [Running the image](#running-the-image)). On the command line use `--launchers "FF1/FINAL FANTASY.exe,FF2/FINAL FANTASY II.exe"`.
 - **Everything in the folder goes into the image,** extras included. Remove what you don't want (redistributable installers, soundtracks) from the folder first, and apply any fixes to the game files there too.
 - **Games that ship Steam's API** are flagged as for [Steam](#steam) games.
@@ -200,7 +203,7 @@ Build options. The ones marked *saved* can also come from the game's settings fi
 | option | |
 |---|---|
 | `--name NAME` | output file name (default: folder name). *saved* |
-| `--platform windows\|linux` | which build to package, for GOG folders with both installers or Steam games. *saved* |
+| `--platform windows\|linux` | which build to package, for folders with both (installers or game files) or Steam games. *saved* |
 | `--proton TAG\|PATH` | GE-Proton release such as `GE-Proton11-19`, or an installed Proton's path (default: latest). *saved* |
 | `--exe PATH`, `--args "..."` | launch program (relative to the install dir) and arguments; `--args ""` means none (default: from `goggame-*.info`). *saved* |
 | `--launchers "A.exe,B/C.exe"` | several games in one image, each with its own launch scripts; the first is the default (default for installed game folders: every exe in it). *saved* |
@@ -246,7 +249,7 @@ launch_script = true
 | `name`, `proton`, `exe`, `compression_level` | as the flags above |
 | `args` | missing: GOG's arguments; present but empty: no arguments. With several launchers, they all get these |
 | `launchers` | comma-separated exes relative to the game folder, one game each (the UI's **Executables**) |
-| `platform` | `windows` or `linux` (default: Windows for GOG folders with both, as installed for Steam) |
+| `platform` | `windows` or `linux` (default: Windows for folders with both, as installed for Steam) |
 | `perms` | comma-separated subset of `audio dbus_system dbus_user dev gpu home input media network optical shm udev usb wayland xorg` (default: all) |
 | `dlc` | `false` skips all DLC |
 | `exclude_dlc` | comma-separated DLC installer file names to skip |
@@ -355,7 +358,7 @@ The keyboard is a pinned release (verified against GitHub's checksum) and adds a
    - **GOG Windows:** the installers run silently under Proton into the prefix at `/opt/gog/compat/pfx` (game in `C:\Games\<Game>`), from the installer folder mounted read-only at `/opt/gog-installers`.
    - **GOG Linux or a game archive:** the game is unpacked into `/opt/gog/linux/<Game>`.
    - **Steam:** the game folder is copied into the prefix (Windows) or `/opt/gog/linux/` (Linux).
-   - **Installed game files:** the folder is copied into the prefix.
+   - **Installed game files:** the folder is copied into the prefix (Windows) or `/opt/gog/linux/` (Linux).
 3. **Package:**
    - The launch program comes from `goggame-<id>.info` or a guess.
    - The launcher `/usr/local/bin/gog-launch` becomes the boot command, with its configuration in `/opt/gog/game.json`. Windows games start through Proton, and Linux games run directly.

@@ -13,7 +13,7 @@ from pathlib import Path
 from . import __version__
 from .build import BuildOptions, build_game, output_path
 from .discover import FolderSource, discover, is_game_folder
-from .gameinfo import find_exes
+from .gameinfo import find_programs
 from .osk import DEFAULT_COMBO
 from .flatimage import DEFAULT_DISTRO, DEFAULT_VERSION, PORTAL_ENV, stop_host_processes
 from .proton import cached_ge_versions, find_installed_protons, list_ge_releases
@@ -39,7 +39,8 @@ def _add_build_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--patches", action=argparse.BooleanOptionalAction,
                    help="install the patches in patch/ (default: yes)")
     p.add_argument("--platform", choices=["windows", "linux"],
-                   help="Steam games: package this build, downloading it from Steam if it isn't the installed one")
+                   help="package this build when there is a choice (Windows and Linux installers or game files; "
+                        "Steam games: downloaded from Steam if it isn't the installed one)")
     p.add_argument("--launch-script", action=argparse.BooleanOptionalAction,
                    help="also write a plain <Game>.sh launch script next to the image (default: no)")
     p.add_argument("--batocera", action=argparse.BooleanOptionalAction,
@@ -176,9 +177,13 @@ def _print_source(spec: str, installers: Path) -> None:
             print("  warning: ships Steam's API, so it may refuse to start without the Steam client")
         return
     s = GameSettings.load(src.root)
+    if s.platform in src.platforms and s.platform != src.platform:
+        src = discover(src.root, src.id, s.platform)
+    also = [p for p in src.platforms if p != src.platform]
     if isinstance(src, FolderSource):
-        print(f"{src.id}  ({src.root}, installed Windows game files, {src.size / 2**30:.1f} GiB)")
-        exes = find_exes(src.root)
+        print(f"{src.id}  ({src.root}, installed {src.platform.title()} game files"
+              + (f"; also has {', '.join(also)}" if also else "") + f", {src.size / 2**30:.1f} GiB)")
+        exes = find_programs(src.root, src.platform)
         chosen = s.launchers or ([s.exe] if s.exe else exes)
         for exe in exes:
             print(f"  {'*' if exe in chosen else ' '} {exe}")
@@ -186,11 +191,7 @@ def _print_source(spec: str, installers: Path) -> None:
         if src.uses_steam_api:
             print("  warning: ships Steam's API, so it may refuse to start without the Steam client")
         return
-    if s.platform in src.platforms and s.platform != src.platform:
-        src = discover(src.root, src.id, s.platform)
-    print(f"{src.id}  ({src.root}, {src.platform} build"
-          + (f"; also has {', '.join(p for p in src.platforms if p != src.platform)}" if len(src.platforms) > 1 else "")
-          + ")")
+    print(f"{src.id}  ({src.root}, {src.platform} build" + (f"; also has {', '.join(also)}" if also else "") + ")")
     for kind, inst in [("base", src.base), *(("dlc", d) for d in src.dlcs), *(("patch", p) for p in src.patches)]:
         parts = f" + {len(inst.parts)} .bin" if inst.parts else ""
         skipped = (kind == "dlc" and (not s.dlc or inst.exe.name in s.exclude_dlc)

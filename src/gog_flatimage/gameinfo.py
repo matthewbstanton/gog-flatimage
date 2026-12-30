@@ -76,6 +76,18 @@ def find_exes(game_dir: Path) -> list[str]:
                   if p.suffix.lower() == ".exe" and p.is_file())
 
 
+def find_linux_programs(game_dir: Path) -> list[str]:
+    """Every ELF program (executable, not a .so) and executable .sh script under game_dir, sorted,
+    relative with POSIX separators."""
+    from .steam import is_linux_program
+
+    return sorted(str(PurePosixPath(p.relative_to(game_dir))) for p in game_dir.rglob("*") if is_linux_program(p))
+
+
+def find_programs(game_dir: Path, platform: str) -> list[str]:
+    return find_linux_programs(game_dir) if platform == "linux" else find_exes(game_dir)
+
+
 def guess_exe(game_dir: Path) -> str | None:
     """Pick the game's exe: Unity's Name.exe + Name_Data, Unreal's *-Shipping.exe, else shallowest/largest."""
     exes = [p for p in game_dir.rglob("*") if p.suffix.lower() == ".exe" and p.is_file()

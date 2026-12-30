@@ -22,7 +22,7 @@ from gi.repository import Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from .discover import FolderSource, GameSource, discover, is_game_folder  # noqa: E402
 from .flatimage import ALL_PERMS  # noqa: E402
-from .gameinfo import find_exes  # noqa: E402
+from .gameinfo import find_programs  # noqa: E402
 from .hexpatch import parse_patch  # noqa: E402
 from .osk import DEFAULT_COMBO  # noqa: E402
 from .proton import cached_ge_versions, find_installed_protons, list_ge_releases  # noqa: E402
@@ -72,7 +72,12 @@ class GameRow(Gtk.ListBoxRow):
             tag.add_css_class("dim-label")
             widgets.append(tag)
         elif isinstance(src, FolderSource):
-            tag = Gtk.Label(label="Game files", tooltip_text="An installed Windows game, copied into the image as is")
+            both = len(src.platforms) > 1
+            tag = Gtk.Label(label="Game files · Win + Linux" if both else
+                                  "Game files" if src.platform == "windows" else "Game files · Linux",
+                            tooltip_text="Installed game files with Windows and Linux programs" if both else
+                                         f"An installed {src.platform.title()} game, copied into the image as is"
+                                         + (": runs natively" if src.platform == "linux" else ""))
             tag.add_css_class("dim-label")
             widgets.append(tag)
         elif "linux" in src.platforms:
@@ -165,7 +170,7 @@ class OptionsPanel(Gtk.Box):
 
         rows = [
             ("Output name", self.name, "File name of the image, without .flatimage"),
-            ("Build", platform_box, "Steam games: which platform's build to package"),
+            ("Build", platform_box, "Which platform's build to package, when there is a choice"),
             ("Proton", self.proton, "GE-Proton release to download, or a Proton already installed on this machine"),
             ("Executable", self.exe, "Game exe relative to the install folder"),
             ("Arguments", args_box, "Replace the launch arguments from goggame-*.info"),
@@ -191,7 +196,7 @@ class OptionsPanel(Gtk.Box):
         self.launcher_section = self._section("Executables")
         self.launcher_hint = Gtk.Label(
             xalign=0, wrap=True,
-            label="Each checked exe is a game in this image and gets its own launch scripts, named after the exe. "
+            label="Each checked program is a game in this image and gets its own launch scripts, named after it. "
                   "The first one starts when the image is run directly.")
         self.launcher_hint.add_css_class("dim-label")
         self.launcher_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -257,6 +262,10 @@ class OptionsPanel(Gtk.Box):
         else:
             default = src.game.platform if steam else (src.platforms or ("windows",))[0]
             effective = self._chosen_platform() or default
+        if isinstance(src, FolderSource) and effective != src.platform:
+            self.src = src = discover(src.root, src.id, effective)  # its programs are the other platform's
+            self.subheading.set_label(self._folder_subheading(src))
+            self._fill_launchers(src, self.loaded)
         native = effective == "linux"
         self.proton.set_sensitive(not native)
         self.sdl_input.set_sensitive(not native)
@@ -317,8 +326,7 @@ class OptionsPanel(Gtk.Box):
                                       "then rescan")
             self.warning.set_visible(False)
         elif isinstance(src, FolderSource):
-            self.subheading.set_label(f"{src.root}\nInstalled Windows game files, copied into the image as they are · "
-                                      f"{src.size / 2**30:.1f} GiB")
+            self.subheading.set_label(self._folder_subheading(src))
             self.warning.set_label("⚠ Ships Steam's API: this game may refuse to start without the Steam client.")
             self.warning.set_visible(src.uses_steam_api)
         else:
@@ -450,21 +458,27 @@ class OptionsPanel(Gtk.Box):
                 entry.remove_css_class("error")
             entry.set_tooltip_text(error)
 
+    @staticmethod
+    def _folder_subheading(src: FolderSource) -> str:
+        return (f"{src.root}\nInstalled {src.platform.title()} game files, copied into the image as they are"
+                f"{' (runs natively)' if src.platform == 'linux' else ''} · {src.size / 2**30:.1f} GiB")
+
     def _fill_launchers(self, src, s: GameSettings) -> None:
         while (child := self.launcher_box.get_first_child()) is not None:
             self.launcher_box.remove(child)
         self.launcher_checks = {}
         if not isinstance(src, FolderSource):
             return
-        exes = self.default_launchers = find_exes(src.root)
-        chosen = s.launchers or ([s.exe] if s.exe else exes)
+        exes = self.default_launchers = find_programs(src.root, src.platform)
+        chosen = [e for e in s.launchers or ([s.exe] if s.exe else []) if e in exes] or exes
         for exe in exes:
             check = Gtk.CheckButton(label=exe, active=exe in chosen)
             check.connect("toggled", self._launcher_toggled)
             self.launcher_checks[exe] = check
             self.launcher_box.append(check)
         if not exes:
-            none = Gtk.Label(label="No game .exe found in this folder", xalign=0)
+            none = Gtk.Label(label=f"No game {'program' if src.platform == 'linux' else '.exe'} found in this folder",
+                             xalign=0)
             none.add_css_class("dim-label")
             self.launcher_box.append(none)
 

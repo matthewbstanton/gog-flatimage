@@ -17,7 +17,7 @@ from .linux_archive import extract_archive, is_linux_archive
 from .hexpatch import apply_patch, parse_patches
 from .osk import DEFAULT_COMBO, OSK_BIN, OSK_CONFIG, ensure_osk, osk_config
 from .flatimage import ALL_PERMS, DEFAULT_DISTRO, DEFAULT_VERSION, FlatImage, image_cmd
-from .gameinfo import GameInfo, guess_linux_exe, find_exes, launcher_names, read_game_info
+from .gameinfo import GameInfo, guess_linux_exe, find_programs, launcher_names, read_game_info
 from .proton import ensure_proton, lookup_umu_id, proton_version
 from .runtime import PROTON_PATH, ensure_runtime
 from .steam import SteamSource
@@ -154,10 +154,11 @@ def install_steam(img: FlatImage, src: SteamSource, opts: BuildOptions, runtime:
 
 
 def install_folder(img: FlatImage, src: FolderSource, opts: BuildOptions) -> None:
-    """Copy an installed Windows game's files into a fresh prefix."""
+    """Copy an installed game's files into the image (Windows: into a fresh prefix)."""
     _prepare(img, opts, "umu-default", "none")
-    log.info("Creating the Wine prefix")
-    img.exec(LAUNCHER, "--proton", "wineboot", "-u")
+    if src.platform == "windows":
+        log.info("Creating the Wine prefix")
+        img.exec(LAUNCHER, "--proton", "wineboot", "-u")
     dest = _host(img, game_dir_in_image(src))
     log.info("Copying %s", src.root)
     dest.mkdir(parents=True, exist_ok=True)
@@ -233,9 +234,9 @@ def package(img: FlatImage, src: Source, opts: BuildOptions, proton_dir: Path) -
     linux = src.effective_platform == "linux"
     exes = opts.launchers
     if isinstance(src, FolderSource):
-        exes = exes or ([opts.exe] if opts.exe else find_exes(game_dir))
+        exes = exes or ([opts.exe] if opts.exe else find_programs(game_dir, src.platform))
         if not exes:
-            raise BuildError(f"no game exe found in {src.root}; pick one in the UI or pass --launchers")
+            raise BuildError(f"no game program found in {src.root}; pick one in the UI or pass --launchers")
         info = GameInfo(None, src.display_name, exes[0])
     elif linux and any(game_dir.glob("goggame-*.info")):
         info = read_game_info(game_dir, src.display_name)  # GOG Linux builds ship the same launch metadata

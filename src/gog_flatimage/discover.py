@@ -16,8 +16,8 @@ Patches are all installed right after the base game, in file name order.
 A Linux game can also be a plain tarball (``<game>_linux_<ver>.tar.xz`` and the like, not
 from GOG): it is unpacked like GOG's Linux installer.
 
-A folder can instead hold an already-installed Windows game (its files, not an
-installer): see FolderSource. It may be a collection with one exe per game.
+A folder can instead hold an already-installed game (its files, not an installer),
+Windows or Linux: see FolderSource. It may be a collection with one exe per game.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .gameinfo import find_exes
+from .steam import is_linux_program
 from .gog_linux import is_gog_linux_installer, read_gameinfo
 from .linux_archive import is_linux_archive
 from .steam import STEAM_API_LIBS
@@ -95,22 +96,26 @@ class GameSource:
 
 @dataclass
 class FolderSource:
-    """An installed Windows game's files, copied into the image as they are (no installer runs).
+    """An installed game's files, copied into the image as they are (no installer runs).
+    Windows games get a fresh Wine prefix; Linux games run natively.
 
-    One image can start several of its exes (a collection such as FF I-VI): each one gets
+    One image can start several of its programs (a collection such as FF I-VI): each one gets
     its own launch scripts. The build's `launchers` setting picks them.
     """
 
     root: Path
     id: str
     uses_steam_api: bool = False  # ships Steam's API: may refuse to start without the Steam client
+    platform: str = "windows"
+    platforms: tuple[str, ...] = ("windows",)  # a folder can hold both (a Linux port shipping Windows data)
     kind = "files"
-    platform = "windows"
-    platforms = ("windows",)
-    effective_platform = "windows"
     version = "0"
     dlcs = ()
     patches = ()
+
+    @property
+    def effective_platform(self) -> str:
+        return self.platform
 
     @property
     def display_name(self) -> str:
@@ -121,16 +126,30 @@ class FolderSource:
         return sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file() and not p.is_symlink())
 
 
-def is_installed_folder(root: Path) -> bool:
-    """Installed game files rather than installers: a .dll at the top level, or else no installers at
-    the top level and an .exe in a subfolder other than dlc/ or patch/."""
+def installed_platforms(root: Path) -> tuple[str, ...]:
+    """Which installed games the folder holds, if it holds files rather than installers
+    (empty if none), Windows first as the default:
+    - windows: a .dll at the top level, or else no installers at the top level and an .exe
+      somewhere other than dlc/ or patch/
+    - linux: no installers at the top level, and a Linux program there (ELF, not a .so, or an
+      executable .sh script)
+    """
     if not root.is_dir():
-        return False
+        return ()
     if any(p.suffix.lower() == ".dll" and p.is_file() for p in root.iterdir()):
-        return True
+        return ("windows",)
     if available_platforms(root):
-        return False
-    return any(exe.split("/")[0] not in DLC_DIR_NAMES + PATCH_DIR_NAMES for exe in find_exes(root))
+        return ()
+    found = []
+    if any(exe.split("/")[0] not in DLC_DIR_NAMES + PATCH_DIR_NAMES for exe in find_exes(root)):
+        found.append("windows")
+    if any(is_linux_program(p) for p in root.iterdir()):
+        found.append("linux")
+    return tuple(found)
+
+
+def is_installed_folder(root: Path) -> bool:
+    return bool(installed_platforms(root))
 
 
 def _ships_steam_api(root: Path) -> bool:
@@ -183,18 +202,19 @@ def available_platforms(root: Path) -> tuple[str, ...]:
 
 
 def discover(root: Path, game_id: str | None = None, platform: str | None = None) -> GameSource | FolderSource:
-    """Find a game's installers. With both Windows and Linux installers present, Windows
-    is the default (pass platform="linux" for the native build)."""
+    """Find a game's installers or installed files. With both Windows and Linux present,
+    Windows is the default (pass platform="linux" for the native build)."""
     root = root.resolve()
     if not root.is_dir():
         raise BuildError(f"not a directory: {root}")
-    if is_installed_folder(root):
-        if platform not in (None, "windows"):
-            raise BuildError(f"{root.name} holds installed Windows game files; there is no {platform} build")
-        return FolderSource(root, game_id or root.name, _ships_steam_api(root))
+    if installed := installed_platforms(root):
+        if platform and platform not in installed:
+            raise BuildError(f"{root.name} holds installed {' and '.join(p.title() for p in installed)} game files; "
+                             f"there is no {platform} build")
+        return FolderSource(root, game_id or root.name, _ships_steam_api(root), platform or installed[0], installed)
     platforms = available_platforms(root)
     if not platforms:
-        raise BuildError(f"no GOG installer (.exe or Linux .sh), Linux game archive (.tar.xz, ...) or installed Windows game found in {root}")
+        raise BuildError(f"no GOG installer (.exe or Linux .sh), Linux game archive (.tar.xz, ...) or installed game found in {root}")
     if platform and platform not in platforms:
         raise BuildError(f"{root.name} has no {platform} installer (found: {', '.join(platforms)})")
     platform = platform or platforms[0]

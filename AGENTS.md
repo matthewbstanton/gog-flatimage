@@ -6,7 +6,7 @@ docs are in [README.md](README.md).
 ## What this is
 
 A Python tool that turns GOG installers (Windows `.exe` and Linux `.sh`),
-installed Steam games and folders of installed Windows game files into single-file [FlatImage](https://github.com/flatimage/flatimage)
+installed Steam games and folders of installed Windows or Linux game files into single-file [FlatImage](https://github.com/flatimage/flatimage)
 containers. Windows games run under a GE-Proton bundled in the image, and Linux
 games run natively in the image's Arch userland. It has a CLI and a GTK 4 UI.
 
@@ -41,7 +41,7 @@ src/gog_flatimage/
   ui.py            GTK 4 window: game list, options form, build queue (subprocesses), QR sign-in window
   settings.py      GameSettings <-> gog-flatimage.properties (key = value)
   discover.py      GOG folder -> GameSource (Windows .exe/.bin or Linux .sh, DLC in dlc/, patches in patch/),
-                   or FolderSource (installed Windows game files, maybe several games)
+                   or FolderSource (installed Windows or Linux game files, maybe several games)
   gog_linux.py     GOG Linux .sh: read gameinfo, unpack data/noarch/game/ from the appended zip
   linux_archive.py Linux game tarballs (Factorio's .tar.xz): unpacked like a GOG .sh, single top folder stripped
   steam.py         Steam libraries/manifests -> SteamGame/SteamSource (platform, Steam API flag)
@@ -69,11 +69,11 @@ src/gog_flatimage/
    - **GOG Windows:** `install()` runs the Inno installers via `gog-launch --proton setup.exe /VERYSILENT /DIR=C:\Games\<id>`: the base game, then every patch in `patch/` (file name order), then DLC.
    - **GOG Linux:** `install_gog_linux()` extracts into `/opt/gog/linux/<id>` (GOG `.sh` via `gog_linux`, tarballs via `linux_archive`, which is a `GameSource` with an unnamed `Installer`).
    - **Steam:** `install_steam()` copies the folder (after `download_depot` if the other platform was chosen).
-   - **Installed files:** `install_folder()` copies the folder into a fresh prefix.
+   - **Installed files:** `install_folder()` copies the folder into a fresh prefix, or into `/opt/gog/linux/<id>` for a Linux folder (`discover.installed_platforms`: no installers and a Linux program at the top level, i.e. an ELF program or an executable `.sh`, `steam.is_linux_program`). A folder with both an `.exe` and a top-level ELF program (a Linux port that ships Windows data, such as PegglePort) offers both; Windows is the default and the `platform` setting picks.
 4. **Package:** `package()` writes the `hex_patches` (`hexpatch.apply_patch`; already-patched bytes are skipped, other unexpected bytes stop the build), works out the launch targets, writes `/opt/gog/game.json` and the env, cleans temp files and runs `fim-layer commit binary`.
 5. **Output:** move to `dist/`, and optionally write launch scripts.
 
-**Several launch targets:** the `launchers` setting (exes relative to the game dir; for a `FolderSource` it defaults to every exe in the folder, `gameinfo.find_exes`) gives `game.json` a `launchers` list. Its top-level `exe`/`args`/`workdir` mirror the first entry, so older readers still work. `gog-launch --game NAME|N` picks an entry, and each launcher gets its own scripts passing `--game`. With one launcher nothing changes: no `--game`, and the script is named after the game.
+**Several launch targets:** the `launchers` setting (exes relative to the game dir; for a `FolderSource` it defaults to every exe in the folder, or every ELF program and executable `.sh` for a Linux one, `gameinfo.find_programs`) gives `game.json` a `launchers` list. Its top-level `exe`/`args`/`workdir` mirror the first entry, so older readers still work. `gog-launch --game NAME|N` picks an entry, and each launcher gets its own scripts passing `--game`. With one launcher nothing changes: no `--game`, and the script is named after the game.
 
 Files are placed in the image by writing directly into the overlay's upper dir on the host (`FlatImage.upper`, i.e. `.<image>.data/root/`) while no container is running. `build._write_host` does this.
 

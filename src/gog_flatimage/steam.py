@@ -136,6 +136,13 @@ def is_elf_program(path: Path) -> bool:
         return False
 
 
+def is_linux_program(path: Path) -> bool:
+    """What an installed Linux game can be started with: an ELF program, or an executable .sh script."""
+    if path.suffix.lower() == ".sh":
+        return path.is_file() and os.access(path, os.X_OK)
+    return is_elf_program(path)
+
+
 def _scan(install_dir: Path) -> tuple[str | None, bool]:
     """(platform or None if nothing runnable, ships Steam's API) within SCAN_DEPTH levels."""
     has_exe = has_elf = uses_api = False
