@@ -78,7 +78,7 @@ class GameRow(Gtk.ListBoxRow):
         elif "linux" in src.platforms:
             both = len(src.platforms) > 1
             tag = Gtk.Label(label="Win + Linux" if both else "Linux",
-                            tooltip_text="Has Windows and Linux installers" if both else "GOG Linux installer: runs natively")
+                            tooltip_text="Has Windows and Linux installers" if both else "Linux game: runs natively")
             tag.add_css_class("dim-label")
             widgets.append(tag)
         for w in (*widgets, self.status):
@@ -313,7 +313,7 @@ class OptionsPanel(Gtk.Box):
             self.warning.set_visible(g.uses_steam_api)
         elif isinstance(src, EmptyProject):
             self.subheading.set_label(f"{src.root}\nNo GOG installers yet: add the setup .exe (and .bin) or "
-                                      "Linux .sh files to this folder, or an installed Windows game's files, "
+                                      "Linux .sh files to this folder, a Linux game archive (.tar.xz), or an installed Windows game's files, "
                                       "then rescan")
             self.warning.set_visible(False)
         elif isinstance(src, FolderSource):
@@ -324,8 +324,9 @@ class OptionsPanel(Gtk.Box):
         else:
             kind = "Linux installer (runs natively)" if src.platform == "linux" else "Windows installer"
             patches = f"{len(src.patches)} patch{'es' if len(src.patches) != 1 else ''} · " if src.patches else ""
-            version = f"v{src.base.version}" if src.base.version else f"build {src.base.build or '?'}"
-            self.subheading.set_label(f"{src.root}\n{version} · {len(src.dlcs)} DLC · {patches}"
+            version = (f"v{src.base.version} · " if src.base.version else
+                       f"build {src.base.build} · " if src.base.build else "")
+            self.subheading.set_label(f"{src.root}\n{version}{len(src.dlcs)} DLC · {patches}"
                                       f"{src.size / 2**30:.1f} GiB of installers · {kind}")
             self.warning.set_visible(False)
 

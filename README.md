@@ -112,6 +112,7 @@ installers/
     setup_<game>_<ver>_..._(<build>).exe        Windows installer
     setup_<game>_<ver>_..._(<build>)-1.bin      ...and any number of .bin parts
     <game>_<ver>_<build>.sh                     or a Linux installer
+    <game>_linux_<ver>.tar.xz                   or a Linux game archive (not from GOG)
     dlc/                        optional (dlcs/ and DLC/ also work)
       setup_<dlc>_....exe / <dlc>_....sh
     patch/                      optional (patches/ also works), Windows only
@@ -122,6 +123,7 @@ installers/
 - **Windows installers** run silently under Proton (base game first, then each DLC) into a Wine prefix inside the image.
 - **Patches** in `patch/` run right after the base game (before DLC), in file name order. Tick off any you don't want.
 - **Linux installers** aren't run. The game files are unpacked straight from the installer's embedded archive, keeping file permissions, and the game runs natively. The UI tags these games "Linux".
+- **Linux game archives** (`.tar.xz`, `.tar.gz`, `.tar.bz2`, `.tar.zst`, `.tar`), such as Factorio's download from factorio.com, are unpacked the same way. If the archive holds a single folder (`factorio/`), its contents become the game folder. The image is named after the folder, and the program is guessed (set it with **Exe** / `--exe` if the guess is wrong).
 - **Both kinds in one folder:** the UI tags it "Win + Linux" and offers a **Build** choice (`--platform windows|linux`). The default is Windows.
 - **Several installers at the top level:** the largest is the base game, and the others are installed after it like DLC.
 - **Launch target:** comes from the game's `goggame-<id>.info`, which GOG ships for both platforms.
@@ -351,7 +353,7 @@ The keyboard is a pinned release (verified against GitHub's checksum) and adds a
 1. **Runtime image:** built once and cached in `~/.cache/gog-flatimage/runtime/`. It is the FlatImage Arch base, plus the graphics (Mesa, Vulkan for AMD and Intel), audio, X11 and video-decoding libraries games need, plus a layer with GE-Proton at `/opt/proton`. A new Proton version or package list makes a new runtime.
 2. **Install:** the runtime is copied to `build/<Game>/`, and then:
    - **GOG Windows:** the installers run silently under Proton into the prefix at `/opt/gog/compat/pfx` (game in `C:\Games\<Game>`), from the installer folder mounted read-only at `/opt/gog-installers`.
-   - **GOG Linux:** the game is unpacked into `/opt/gog/linux/<Game>`.
+   - **GOG Linux or a game archive:** the game is unpacked into `/opt/gog/linux/<Game>`.
    - **Steam:** the game folder is copied into the prefix (Windows) or `/opt/gog/linux/` (Linux).
    - **Installed game files:** the folder is copied into the prefix.
 3. **Package:**

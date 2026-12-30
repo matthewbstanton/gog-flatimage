@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from .discover import FolderSource, GameSource, discover
 from .launch_script import write_batocera_script, write_launch_script
 from .gog_linux import extract_game
+from .linux_archive import extract_archive, is_linux_archive
 from .hexpatch import apply_patch, parse_patches
 from .osk import DEFAULT_COMBO, OSK_BIN, OSK_CONFIG, ensure_osk, osk_config
 from .flatimage import ALL_PERMS, DEFAULT_DISTRO, DEFAULT_VERSION, FlatImage, image_cmd
@@ -167,13 +168,13 @@ def install_folder(img: FlatImage, src: FolderSource, opts: BuildOptions) -> Non
 
 
 def install_gog_linux(img: FlatImage, src: GameSource, opts: BuildOptions) -> None:
-    """Extract GOG Linux installers (base game, then DLC) straight into the image."""
+    """Extract GOG Linux installers or game tarballs (base game, then DLC) straight into the image."""
     _prepare(img, opts, "umu-default", "gog")
     dest = _host(img, game_dir_in_image(src))
     installers = [src.base, *selected_dlcs(src, opts)]
     for n, inst in enumerate(installers, 1):
         log.info("[%d/%d] Extracting %s", n, len(installers), inst.exe.name)
-        extract_game(inst.exe, dest)
+        (extract_archive if is_linux_archive(inst.exe) else extract_game)(inst.exe, dest)
 
 
 def install(img: FlatImage, src: GameSource, opts: BuildOptions, logs: Path) -> None:

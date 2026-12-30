@@ -43,6 +43,7 @@ src/gog_flatimage/
   discover.py      GOG folder -> GameSource (Windows .exe/.bin or Linux .sh, DLC in dlc/, patches in patch/),
                    or FolderSource (installed Windows game files, maybe several games)
   gog_linux.py     GOG Linux .sh: read gameinfo, unpack data/noarch/game/ from the appended zip
+  linux_archive.py Linux game tarballs (Factorio's .tar.xz): unpacked like a GOG .sh, single top folder stripped
   steam.py         Steam libraries/manifests -> SteamGame/SteamSource (platform, Steam API flag)
   steam_depot.py   DepotDownloader for the platform Steam didn't install (QR login, cached)
   build.py         build pipeline: install -> package -> commit; per-game lock; launch scripts
@@ -66,7 +67,7 @@ src/gog_flatimage/
 2. **Work image:** copy the runtime to `build/<id>/<id>.flatimage`. A `.installed` marker holding `<kind>-<platform>` allows reuse after a failed packaging step.
 3. **Install,** by source:
    - **GOG Windows:** `install()` runs the Inno installers via `gog-launch --proton setup.exe /VERYSILENT /DIR=C:\Games\<id>`: the base game, then every patch in `patch/` (file name order), then DLC.
-   - **GOG Linux:** `install_gog_linux()` extracts into `/opt/gog/linux/<id>`.
+   - **GOG Linux:** `install_gog_linux()` extracts into `/opt/gog/linux/<id>` (GOG `.sh` via `gog_linux`, tarballs via `linux_archive`, which is a `GameSource` with an unnamed `Installer`).
    - **Steam:** `install_steam()` copies the folder (after `download_depot` if the other platform was chosen).
    - **Installed files:** `install_folder()` copies the folder into a fresh prefix.
 4. **Package:** `package()` writes the `hex_patches` (`hexpatch.apply_patch`; already-patched bytes are skipped, other unexpected bytes stop the build), works out the launch targets, writes `/opt/gog/game.json` and the env, cleans temp files and runs `fim-layer commit binary`.

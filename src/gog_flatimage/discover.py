@@ -13,6 +13,9 @@ Expected layout (one folder per game)::
 
 Patches are all installed right after the base game, in file name order.
 
+A Linux game can also be a plain tarball (``<game>_linux_<ver>.tar.xz`` and the like, not
+from GOG): it is unpacked like GOG's Linux installer.
+
 A folder can instead hold an already-installed Windows game (its files, not an
 installer): see FolderSource. It may be a collection with one exe per game.
 """
@@ -25,6 +28,7 @@ from pathlib import Path
 
 from .gameinfo import find_exes
 from .gog_linux import is_gog_linux_installer, read_gameinfo
+from .linux_archive import is_linux_archive
 from .steam import STEAM_API_LIBS
 from .util import BuildError
 
@@ -67,7 +71,7 @@ class GameSource:
     base: Installer
     dlcs: list[Installer] = field(default_factory=list)
     patches: list[Installer] = field(default_factory=list)  # Windows only; GOG ships no Linux patches
-    platform: str = "windows"        # "windows": Inno Setup .exe under Proton; "linux": GOG .sh, runs natively
+    platform: str = "windows"        # "windows": Inno Setup .exe under Proton; "linux": GOG .sh or a tarball, runs natively
     platforms: tuple[str, ...] = ("windows",)  # which installer kinds the folder has
 
     kind = "gog"
@@ -134,6 +138,8 @@ def _ships_steam_api(root: Path) -> bool:
 
 
 def _parse_installer(exe: Path) -> Installer:
+    if is_linux_archive(exe):
+        return Installer(exe)  # no metadata: named after the folder
     if exe.suffix.lower() == ".sh":
         name, version, build = read_gameinfo(exe)
         return Installer(exe, [], name, version, build)
@@ -164,7 +170,7 @@ def _installers(folder: Path, platform: str) -> list[Path]:
         return []
     files = sorted(p for p in folder.iterdir() if p.is_file())
     if platform == "linux":
-        return [p for p in files if is_gog_linux_installer(p)]
+        return [p for p in files if is_gog_linux_installer(p) or is_linux_archive(p)]
     return [p for p in files if p.suffix.lower() == ".exe"]
 
 
@@ -188,7 +194,7 @@ def discover(root: Path, game_id: str | None = None, platform: str | None = None
         return FolderSource(root, game_id or root.name, _ships_steam_api(root))
     platforms = available_platforms(root)
     if not platforms:
-        raise BuildError(f"no GOG installer (.exe or Linux .sh) or installed Windows game found in {root}")
+        raise BuildError(f"no GOG installer (.exe or Linux .sh), Linux game archive (.tar.xz, ...) or installed Windows game found in {root}")
     if platform and platform not in platforms:
         raise BuildError(f"{root.name} has no {platform} installer (found: {', '.join(platforms)})")
     platform = platform or platforms[0]
