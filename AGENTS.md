@@ -95,6 +95,8 @@ Files are placed in the image by writing directly into the overlay's upper dir o
 - **Without `SteamGameId`, `PROTON_LOG` doesn't create a file;** output goes to the terminal.
 - **Controllers need `libSDL2` (`sdl2-compat`) in the runtime.** winebus's udev backend defers gamepads to its SDL backend, which `dlopen`s the host-side `libSDL2-2.0.so.0` (Steam's runtime normally supplies it). Without it every pad is silently dropped. Check with `WINEDEBUG=+hid ./Game.flatimage --proton cmd /c "ping -n 6 127.0.0.1"`: look for `exposing mapped ... as Xbox 360`.
 
+- **Controller hotplug:** libudev drops udev's netlink events inside the container (their sender, the host's root, is `nobody` in the user namespace), so a pad that disconnects never comes back. winebus only bypasses udevd when it sees `/run/pressure-vessel` or `/.flatpak-info`, which FlatImage doesn't create. Both launch scripts export `SDL_JOYSTICK_DISABLE_UDEV=1` (SDL reads the pads under `PROTON_PREFER_SDL`, and then watches `/dev/input` with inotify). It's in the scripts, not the image, so existing images get it with **Keep**. Untested on real hardware. If it isn't enough, winebus's own switch is `DisableUdevd` (REG_DWORD 1) under `HKLM\System\CurrentControlSet\Services\winebus`.
+
 **Steam:**
 - **Library discovery:** `libraryfolders.vdf` in each Steam root lists the libraries; `appmanifest_*.acf` with StateFlags bit 4 means installed.
 - **Undocumented formats:** Steam's appinfo cache is a sharded binary format, so launch targets are guessed instead (`gameinfo.guess_exe` / `guess_linux_exe`).

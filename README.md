@@ -283,6 +283,11 @@ next to the image:
 An image holding several games (see [Installed game files](#installed-game-files-and-collections))
 gets one script of each kind per game, named after its exe, and each starts the image with `--game <name>`.
 
+Both kinds set `SDL_JOYSTICK_DISABLE_UDEV=1`, so a controller that drops out (a
+Bluetooth pad losing its link for a moment, say) is picked up again when it reconnects.
+Started without a script, an image may lose such a pad until the game restarts. To turn
+it off, run the script with `SDL_JOYSTICK_DISABLE_UDEV=0` set.
+
 To add launch scripts to an image you've already built, build it again and choose **Keep** (or pass `--no-replace`).
 
 The `.sh.keys` file is Batocera's controller mapping for that script: **Hotkey +

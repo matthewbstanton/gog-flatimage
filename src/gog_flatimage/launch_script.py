@@ -20,7 +20,7 @@ from .util import log
 PLAIN = """#!/bin/sh
 # Launch script for {name}, made by gog-flatimage. Keep it next to {image}.
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
-{ensure_exec}exec ./{image_q}{game_args} "$@"
+{hotplug}{ensure_exec}exec ./{image_q}{game_args} "$@"
 """
 
 BATOCERA = """#!/bin/bash
@@ -31,7 +31,7 @@ cd "$(dirname "$(readlink -f "$0")")" || exit 1
 # Next to the image in roms/ports, or in dist/batocera/ with the image one level up.
 [ -e ./{image_q} ] || cd ..
 export DISPLAY="${{DISPLAY:-:0.0}}"
-{sdl_config}{ensure_exec}exec ./{image_q}{game_args} "$@"
+{hotplug}{sdl_config}{ensure_exec}exec ./{image_q}{game_args} "$@"
 """
 
 # Batocera's xone driver names Xbox pads "Microsoft Xbox Controller". Hollow Knight (and other
@@ -49,6 +49,14 @@ if [ -r "$ES_INPUT" ]; then
     [ -n "$MAPS" ] && export SDL_GAMECONTROLLERCONFIG="${SDL_GAMECONTROLLERCONFIG:+$SDL_GAMECONTROLLERCONFIG
 }$MAPS"
 fi
+"""
+
+# Inside the container udev's hotplug events never arrive (libudev drops them: the host's root
+# is "nobody" in FlatImage's user namespace), so a pad that disconnects, even for a moment,
+# never comes back. Without udev, SDL (which reads the pads: PROTON_PREFER_SDL) watches
+# /dev/input itself. Set SDL_JOYSTICK_DISABLE_UDEV=0 before running the script to undo it.
+HOTPLUG = """# Notice controllers reconnecting (udev's hotplug events don't reach the container).
+export SDL_JOYSTICK_DISABLE_UDEV="${SDL_JOYSTICK_DISABLE_UDEV:-1}"
 """
 
 # Copying through a network share or a FAT/exFAT drive drops the executable bit.
@@ -76,7 +84,7 @@ def script_name(display_name: str) -> str:
 def _write(path: Path, template: str, image: Path, display_name: str, game: str | None, **extra: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = dict(name=display_name, image=image.name, image_q=shlex.quote(image.name),
-                  game_args=f" --game {shlex.quote(game)}" if game else "", **extra)
+                  game_args=f" --game {shlex.quote(game)}" if game else "", hotplug=HOTPLUG, **extra)
     path.write_text(template.format(ensure_exec=ENSURE_EXEC.format(**fields), **fields))
     path.chmod(0o755)
     return path
