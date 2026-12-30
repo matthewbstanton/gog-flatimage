@@ -212,6 +212,8 @@ Build options. The ones marked *saved* can also come from the game's settings fi
 | `--dlc` / `--no-dlc` | install the DLC in `dlc/` (default: yes). *saved* |
 | `--patches` / `--no-patches` | install the patches in `patch/` (default: yes). *saved* |
 | `--launch-script`, `--batocera` | also write launch scripts (default: no); see [Launch scripts](#launch-scripts). *saved* |
+| `--batocera-keys FILE` | ship this `.keys` file with the Batocera script instead of the default (`""` for the default). *saved* |
+| `--batocera-mouse left\|right\|off`, `--batocera-mouse-click BUTTON` | on Batocera, a stick moves a virtual mouse and a button left-clicks (default: off, `r3`). *saved* |
 | `--hex-patch FILE:OFFSET:ORIGINAL:NEW` | write bytes into the installed game; repeat for several (see [Hex patches](#hex-patches)). *saved* |
 | `--virtual-keyboard`, `--virtual-keyboard-combo l3+r3` | add the [on-screen keyboard](#on-screen-keyboard) and choose the buttons that show it (default: no, `l3+r3`). *saved* |
 | `--save` | write the merged options back to the settings file |
@@ -257,6 +259,8 @@ launch_script = true
 | `exclude_patches` | comma-separated patch file names to skip |
 | `launch_script`, `batocera` | `true` writes the launch scripts below |
 | `batocera_xbox_name` | `true` names Xbox pads "Xbox One Controller" in the Batocera script, for games such as Hollow Knight (default: `false`) |
+| `batocera_keys` | a `.keys` file to ship instead of the default, relative to the game folder (see [Launch scripts](#launch-scripts)) |
+| `batocera_mouse`, `batocera_mouse_click` | `left` or `right`: that stick moves a virtual mouse on Batocera; the click is a pad button (`a` … `start`, `pageup`/`pagedown` for LB/RB, `l2`/`r2` for the triggers; default `r3`) |
 | `hex_patches` | comma-separated `file:offset:original:new` patches (see [Hex patches](#hex-patches)) |
 | `virtual_keyboard`, `virtual_keyboard_combo` | `true` adds the on-screen keyboard; the combo shows it (default: `l3+r3`) |
 
@@ -298,6 +302,15 @@ To add launch scripts to an image you've already built, build it again and choos
 
 The `.sh.keys` file is Batocera's controller mapping for that script: **Hotkey +
 Start** quits the game and returns to EmulationStation, like emulated games.
+To ship your own instead, put the file in the game's folder and name it under
+**Advanced → Batocera → .keys file** (`batocera_keys = Peggle.sh.keys`,
+`--batocera-keys`). It's copied as `<Game>.sh.keys` every time the scripts are
+written; a file that isn't valid JSON stops the build.
+
+Some games' menus need a mouse. **Advanced → Batocera → Virtual mouse** adds one
+to the `.keys` file (yours or the default): the chosen stick moves the pointer
+and the chosen button left-clicks. Pick a stick and button the game doesn't use,
+or it sees both.
 
 The game gets Batocera's own controller mapping, so any controller you've set up
 in EmulationStation works as it does elsewhere. Games such as Hollow Knight only

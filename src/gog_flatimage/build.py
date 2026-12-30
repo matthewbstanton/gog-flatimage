@@ -6,12 +6,12 @@ import fcntl
 import json
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import resources
 from pathlib import Path, PurePosixPath
 
 from .discover import FolderSource, GameSource, discover
-from .launch_script import write_batocera_script, write_launch_script
+from .launch_script import DEFAULT_MOUSE_CLICK, keys_text, write_batocera_script, write_launch_script
 from .gog_linux import extract_game
 from .linux_archive import extract_archive, is_linux_archive
 from .hexpatch import apply_patch, parse_patches
@@ -57,6 +57,9 @@ class BuildOptions:
     launch_script: bool = False  # also write a plain <Game>.sh next to the image
     batocera: bool = False  # also write dist/batocera/<Game>.sh + .sh.keys for Batocera's Ports
     batocera_xbox_name: bool = False  # the Batocera script renames Xbox pads so Unity games map them right
+    batocera_keys: Path | None = None  # .keys file copied next to the Batocera script (default: Hotkey + Start quits)
+    batocera_mouse: str | None = None  # "left" / "right" stick moves a virtual mouse (Batocera's evmapy)
+    batocera_mouse_click: str = DEFAULT_MOUSE_CLICK  # pad button for the mouse's left click
     sdl_input: bool = True  # Proton reads controllers through SDL instead of hidraw (PROTON_PREFER_SDL)
     virtual_keyboard: bool = False  # add the on-screen keyboard (osk.py), shown with virtual_keyboard_combo
     virtual_keyboard_combo: str = DEFAULT_COMBO
@@ -327,7 +330,8 @@ def _write_scripts(out: Path, names: list[str], opts: BuildOptions) -> None:
         if opts.launch_script:
             write_launch_script(out, name, game)
         if opts.batocera:
-            write_batocera_script(out, name, opts.batocera_xbox_name, game)
+            write_batocera_script(out, name, opts.batocera_xbox_name, game, opts.batocera_keys,
+                                  opts.batocera_mouse, opts.batocera_mouse_click)
 
 
 def build_game(src: Source, opts: BuildOptions) -> Path:
@@ -338,6 +342,10 @@ def build_game(src: Source, opts: BuildOptions) -> Path:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise BuildError(f"{src.id} is already being built by another process") from None
+        if opts.batocera:
+            if opts.batocera_keys:  # relative to the game's folder, like its settings file
+                opts = replace(opts, batocera_keys=(src.root / opts.batocera_keys).resolve())
+            keys_text(opts.batocera_keys, opts.batocera_mouse, opts.batocera_mouse_click)  # now, not after a long build
         out = output_path(src, opts)
         if out.exists() and not opts.replace:
             log.info("Keeping the existing %s", out)

@@ -15,7 +15,7 @@ import re
 import shlex
 from pathlib import Path
 
-from .util import log
+from .util import BuildError, log
 
 PLAIN = """#!/bin/sh
 # Launch script for {name}, made by gog-flatimage. Keep it next to {image}.
@@ -74,6 +74,13 @@ KEYS = {
     ],
 }
 
+# Virtual mouse for games whose menus need one: Batocera's evmapy moves the pointer with a
+# stick and turns a pad button into the left mouse button. The game gets ordinary mouse input.
+MOUSE_STICKS = {"left": "joystick1", "right": "joystick2"}
+# Batocera's names for the pad buttons (pageup/pagedown are LB/RB, l2/r2 the triggers).
+PAD_BUTTONS = ("a", "b", "x", "y", "pageup", "pagedown", "l2", "r2", "l3", "r3", "select", "start")
+DEFAULT_MOUSE_CLICK = "r3"
+
 
 def script_name(display_name: str) -> str:
     """Readable file name (Batocera's Ports list shows it without .sh)."""
@@ -96,10 +103,48 @@ def write_launch_script(image: Path, display_name: str, game: str | None = None)
     return script
 
 
-def write_batocera_script(image: Path, display_name: str, xbox_name: bool = False, game: str | None = None) -> Path:
+def read_keys(path: Path) -> str:
+    """A .keys file the user supplies, checked to be JSON (Batocera ignores a broken one silently)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        json.loads(text)
+    except OSError as e:
+        raise BuildError(f"cannot read the Batocera .keys file {path}: {e.strerror}") from None
+    except ValueError as e:
+        raise BuildError(f"the Batocera .keys file {path} is not valid JSON: {e}") from None
+    return text if text.endswith("\n") else text + "\n"
+
+
+def check_mouse(stick: str | None, click: str) -> None:
+    if stick is not None and stick not in MOUSE_STICKS:
+        raise BuildError(f"the Batocera mouse stick must be {' or '.join(MOUSE_STICKS)}, not {stick!r}")
+    if click not in PAD_BUTTONS:
+        raise BuildError(f"the Batocera mouse click must be one of {', '.join(PAD_BUTTONS)}, not {click!r}")
+
+
+def keys_text(keys_file: Path | None = None, mouse: str | None = None, mouse_click: str = DEFAULT_MOUSE_CLICK) -> str:
+    """The .keys file: the user's (kept as written) or the default, plus the virtual mouse if asked for."""
+    if keys_file and not mouse:
+        return read_keys(keys_file)
+    keys = json.loads(read_keys(keys_file)) if keys_file else json.loads(json.dumps(KEYS))
+    if mouse:
+        check_mouse(mouse, mouse_click)
+        if not isinstance(keys, dict) or not isinstance(keys.setdefault("actions_player1", []), list):
+            raise BuildError(f"{keys_file} has no actions_player1 list to add the virtual mouse to")
+        keys["actions_player1"] += [
+            {"trigger": MOUSE_STICKS[mouse], "type": "mouse", "description": "Move the mouse pointer"},
+            {"trigger": mouse_click, "type": "key", "target": "BTN_LEFT", "description": "Left mouse button"},
+        ]
+    return json.dumps(keys, indent=2) + "\n"
+
+
+def write_batocera_script(image: Path, display_name: str, xbox_name: bool = False, game: str | None = None,
+                          keys_file: Path | None = None, mouse: str | None = None,
+                          mouse_click: str = DEFAULT_MOUSE_CLICK) -> Path:
     script = image.parent / "batocera" / script_name(display_name)
     keys = script.with_name(script.name + ".keys")
+    text = keys_text(keys_file, mouse, mouse_click)  # a bad file or setting stops before anything is written
     _write(script, BATOCERA, image, display_name, game, keys=keys.name, sdl_config=SDL_CONFIG if xbox_name else "")
-    keys.write_text(json.dumps(KEYS, indent=2) + "\n")
+    keys.write_text(text)
     log.info("Batocera launch script: %s (+ %s)", script, keys.name)
     return script

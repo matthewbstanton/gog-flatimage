@@ -24,6 +24,7 @@ from .discover import FolderSource, GameSource, discover, is_game_folder  # noqa
 from .flatimage import ALL_PERMS  # noqa: E402
 from .gameinfo import find_programs  # noqa: E402
 from .hexpatch import parse_patch  # noqa: E402
+from .launch_script import DEFAULT_MOUSE_CLICK, PAD_BUTTONS  # noqa: E402
 from .osk import DEFAULT_COMBO  # noqa: E402
 from .proton import cached_ge_versions, find_installed_protons, list_ge_releases  # noqa: E402
 from .settings import GameSettings  # noqa: E402
@@ -52,6 +53,10 @@ class EmptyProject:
     @property
     def display_name(self) -> str:
         return self.id
+
+
+PAD_LABELS = {"a": "A", "b": "B", "x": "X", "y": "Y", "pageup": "LB", "pagedown": "RB", "l2": "LT", "r2": "RT",
+              "l3": "L3 (left stick click)", "r3": "R3 (right stick click)", "select": "Select", "start": "Start"}
 
 
 class GameRow(Gtk.ListBoxRow):
@@ -143,6 +148,27 @@ class OptionsPanel(Gtk.Box):
                          "which suits any controller")
         self.batocera.bind_property("active", self.batocera_xbox_name, "sensitive",
                                     GObject.BindingFlags.SYNC_CREATE)
+        self.batocera_keys = Gtk.Entry(
+            placeholder_text="default: Hotkey + Start quits", hexpand=True,
+            tooltip_text="A .keys file (Batocera's pad-to-action mapping) to ship with the script instead of the "
+                         "default. Relative paths are from the game's folder, e.g. Peggle.sh.keys")
+        keys_box = Gtk.Box(spacing=8)
+        keys_box.append(Gtk.Label(label=".keys file"))
+        keys_box.append(self.batocera_keys)
+        self.batocera.bind_property("active", keys_box, "sensitive", GObject.BindingFlags.SYNC_CREATE)
+        self.batocera_mouse = Gtk.DropDown.new_from_strings(["Off", "Left stick", "Right stick"])
+        self.batocera_mouse.set_tooltip_text("For games whose menus need a mouse: the stick moves the pointer "
+                                             "(Batocera's evmapy, added to the .keys file)")
+        self.batocera_mouse_click = Gtk.DropDown.new_from_strings([PAD_LABELS[b] for b in PAD_BUTTONS])
+        self.batocera_mouse_click.set_tooltip_text("Pad button that left-clicks. Pick one the game doesn't use, "
+                                                   "or it gets both the button and the click")
+        mouse_box = Gtk.Box(spacing=8)
+        for w in (Gtk.Label(label="Virtual mouse"), self.batocera_mouse, Gtk.Label(label="click with"),
+                  self.batocera_mouse_click):
+            mouse_box.append(w)
+        self.batocera_mouse.connect("notify::selected", lambda *_: self.batocera_mouse_click.set_sensitive(
+            self.batocera_mouse.get_selected() != 0))
+        self.batocera.bind_property("active", mouse_box, "sensitive", GObject.BindingFlags.SYNC_CREATE)
         self.sdl_input = Gtk.CheckButton(
             label="Read controllers through SDL",
             tooltip_text="Sets PROTON_PREFER_SDL. Try it when a game ignores the controller but takes the keyboard "
@@ -231,6 +257,8 @@ class OptionsPanel(Gtk.Box):
         advanced.append(perms)
         advanced.append(self._section("Batocera"))
         advanced.append(self.batocera_xbox_name)
+        advanced.append(keys_box)
+        advanced.append(mouse_box)
         self.append(Gtk.Expander(label="Advanced", child=advanced, margin_top=6))
 
         buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END, margin_top=8)
@@ -369,6 +397,11 @@ class OptionsPanel(Gtk.Box):
         self.launch_script.set_active(s.launch_script)
         self.batocera.set_active(s.batocera)
         self.batocera_xbox_name.set_active(s.batocera_xbox_name)
+        self.batocera_keys.set_text(s.batocera_keys or "")
+        self.batocera_mouse.set_selected({"left": 1, "right": 2}.get(s.batocera_mouse or "", 0))
+        click = s.batocera_mouse_click if s.batocera_mouse_click in PAD_BUTTONS else DEFAULT_MOUSE_CLICK
+        self.batocera_mouse_click.set_selected(PAD_BUTTONS.index(click))
+        self.batocera_mouse_click.set_sensitive(self.batocera_mouse.get_selected() != 0)
         self.sdl_input.set_active(s.sdl_input)
         self.virtual_keyboard.set_active(s.virtual_keyboard)
         self.virtual_keyboard_combo.set_text(s.virtual_keyboard_combo or "")
@@ -519,6 +552,10 @@ class OptionsPanel(Gtk.Box):
             launch_script=self.launch_script.get_active(),
             batocera=self.batocera.get_active(),
             batocera_xbox_name=self.batocera_xbox_name.get_active(),
+            batocera_keys=self.batocera_keys.get_text().strip() or None,
+            batocera_mouse=[None, "left", "right"][self.batocera_mouse.get_selected()],
+            batocera_mouse_click=None if (click := PAD_BUTTONS[self.batocera_mouse_click.get_selected()])
+                                 == DEFAULT_MOUSE_CLICK else click,
             sdl_input=self.sdl_input.get_active(),
             virtual_keyboard=self.virtual_keyboard.get_active(),
             virtual_keyboard_combo=self.virtual_keyboard_combo.get_text().strip() or None,

@@ -14,6 +14,7 @@ from . import __version__
 from .build import BuildOptions, build_game, output_path
 from .discover import FolderSource, discover, is_game_folder
 from .gameinfo import find_programs
+from .launch_script import DEFAULT_MOUSE_CLICK, PAD_BUTTONS
 from .osk import DEFAULT_COMBO
 from .flatimage import DEFAULT_DISTRO, DEFAULT_VERSION, PORTAL_ENV, stop_host_processes
 from .proton import cached_ge_versions, find_installed_protons, list_ge_releases
@@ -45,6 +46,15 @@ def _add_build_args(p: argparse.ArgumentParser) -> None:
                    help="also write a plain <Game>.sh launch script next to the image (default: no)")
     p.add_argument("--batocera", action=argparse.BooleanOptionalAction,
                    help="also write a Batocera launch script + .keys in <output>/batocera/ (default: no)")
+    p.add_argument("--batocera-keys", metavar="FILE",
+                   help="Batocera .keys file to ship with the script instead of the default (Hotkey + Start quits); "
+                        "relative to the game folder, \"\" for the default")
+    p.add_argument("--batocera-mouse", choices=["left", "right", "off"],
+                   help="on Batocera, move a virtual mouse with this stick, for games whose menus need one "
+                        "(default: off)")
+    p.add_argument("--batocera-mouse-click", choices=PAD_BUTTONS, metavar="BUTTON",
+                   help=f"pad button for the virtual mouse's left click: {', '.join(PAD_BUTTONS)} "
+                        f"(default: {DEFAULT_MOUSE_CLICK})")
     p.add_argument("--batocera-xbox-name", action=argparse.BooleanOptionalAction,
                    help="in the Batocera script, name Xbox controllers \"Xbox One Controller\" with a fixed button "
                         "layout, for games such as Hollow Knight (default: no, Batocera's own mapping is used)")
@@ -82,6 +92,9 @@ def _merge(a: argparse.Namespace, folder: Path, single: bool) -> GameSettings:
         "launch_script": a.launch_script,
         "batocera": a.batocera,
         "batocera_xbox_name": a.batocera_xbox_name,
+        "batocera_keys": a.batocera_keys,
+        "batocera_mouse": a.batocera_mouse,
+        "batocera_mouse_click": a.batocera_mouse_click,
         "sdl_input": a.sdl_input,
         "virtual_keyboard": a.virtual_keyboard,
         "hex_patches": a.hex_patch,
@@ -115,6 +128,9 @@ def _options(a: argparse.Namespace, s: GameSettings) -> BuildOptions:
         launch_script=s.launch_script,
         batocera=s.batocera,
         batocera_xbox_name=s.batocera_xbox_name,
+        batocera_keys=Path(s.batocera_keys) if s.batocera_keys else None,
+        batocera_mouse=s.batocera_mouse if s.batocera_mouse in ("left", "right") else None,
+        batocera_mouse_click=s.batocera_mouse_click or DEFAULT_MOUSE_CLICK,
         sdl_input=s.sdl_input,
         virtual_keyboard=s.virtual_keyboard,
         virtual_keyboard_combo=s.virtual_keyboard_combo or DEFAULT_COMBO,

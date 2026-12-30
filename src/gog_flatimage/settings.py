@@ -37,6 +37,9 @@ class GameSettings:
     launch_script: bool = False           # also write a plain <Game>.sh next to the image
     batocera: bool = False                # also write dist/batocera/<Game>.sh + .sh.keys (Batocera Ports)
     batocera_xbox_name: bool = False      # Batocera script names Xbox pads "Xbox One Controller" (fixed layout) for SDL
+    batocera_keys: str | None = None      # .keys file to ship instead of the default (relative: to this folder)
+    batocera_mouse: str | None = None     # "left" / "right": that stick moves a virtual mouse on Batocera
+    batocera_mouse_click: str | None = None  # pad button for its left click (default: launch_script.DEFAULT_MOUSE_CLICK)
     sdl_input: bool = True                # Windows games: Proton reads controllers through SDL (PROTON_PREFER_SDL)
     virtual_keyboard: bool = False        # on-screen keyboard (gamepad-osk) in the image, shown by a pad combo
     hex_patches: list[str] = field(default_factory=list)  # file:offset:original:new, see hexpatch.py
